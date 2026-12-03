@@ -1,0 +1,743 @@
+// 遊戲邏輯（不碰 DOM、不碰 3D），可以直接用 node 測試
+import {
+  CUSTOMER_TYPES, PRODUCTS, PROD, FIXTURES, TIER_MULT, DISTRICTS, CITY_MAP, CITY_KEY, STREETS,
+  SURNAMES, GIVEN, TRAITS, SHIFTS, MIN_WAGE, WEATHER, FESTIVALS, DIFFICULTY, RIVAL_NAME, OPEN_COST,
+} from './data.js';
+
+// ---------- 亂數 ----------
+let rand = Math.random;
+export function seed(n) {
+  let a = n >>> 0;
+  rand = () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+}
+export const rnd = (a, b) => a + rand() * (b - a);
+export const rint = (a, b) => Math.floor(rnd(a, b + 1));
+export const pick = (arr) => arr[Math.floor(rand() * arr.length)];
+export const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+export const fmt = (n) => Math.round(n).toLocaleString('en-US');
+function weighted(entries) { // [[key, w], ...]
+  let t = 0; for (const e of entries) t += e[1];
+  let r = rand() * t; for (const e of entries) { if ((r -= e[1]) <= 0) return e[0]; }
+  return entries[entries.length - 1][0];
+}
+let uid = 1;
+const newId = (p) => p + Date.now().toString(36).slice(-4) + (uid++);
+
+// ---------- 城市 ----------
+export function makeCity() {
+  const lots = [];
+  CITY_MAP.forEach((row, y) => [...row].forEach((ch, x) => {
+    const key = CITY_KEY[ch]; const D = DISTRICTS[key];
+    const traffic = Math.round(rnd(D.traffic[0], D.traffic[1]) / 10) * 10;
+    const rent = Math.round(traffic * D.rentPer * rnd(0.9, 1.1) / 1000) * 1000;
+    const w = D.size[0] + rint(-1, 1), d = D.size[1] + rint(-1, 0);
+    lots.push({ id: `${x}-${y}`, x, y, district: key, traffic, rent, w, d, name: `${STREETS[y]} ${x * 12 + rint(1, 9)} 號` });
+  }));
+  return lots;
+}
+export const lotById = (s, id) => s.lots.find(l => l.id === id);
+export const cheb = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
+
+export function lotReport(s, lot) {
+  const D = DISTRICTS[lot.district];
+  const rivals = s.rival.stores.filter(r => r.lotId !== lot.id && cheb(lotById(s, r.lotId), lot) <= 1).length;
+  const mine = s.stores.filter(st => st.lotId !== lot.id && cheb(lotById(s, st.lotId), lot) <= 1).length;
+  const eff = lot.traffic / (1 + 0.45 * (rivals + mine));
+  const ratio = eff * 4 * 7 * 25 / lot.rent; // 粗估月毛利 / 月租
+  const stars = clamp(Math.round((ratio - 4) / 2.2), 1, 5);
+  const lines = {
+    5: '這塊地我看了四十年，錯過會後悔喔！', 4: '人潮不錯、租金也合理，可以考慮。', 3: '普普通通，要看你怎麼經營。',
+    2: '租金壓力不小，或是競爭太激烈。', 1: '少年仔，這裡我不太推薦啦……',
+  };
+  const warn = [];
+  if (rivals) warn.push(`附近有 ${rivals} 家${RIVAL_NAME}`);
+  if (mine) warn.push('離你自己的店太近，會互搶客人');
+  return { D, stars, line: lines[stars], warn, rivals, mine, cost: openCost(s, lot) };
+}
+export const openCost = (s, lot) => OPEN_COST + lot.rent * 2;
+
+// ---------- 新遊戲 ----------
+export function newGame(brand, diffKey = 'mom') {
+  const d = DIFFICULTY[diffKey] || DIFFICULTY.mom;
+  const s = {
+    v: 2, brand: brand || '晴天便利', diff: diffKey, cash: d.cash,
+    year: 1, month: 1, week: 1, day: 0,
+    lots: makeCity(), stores: [], staff: [], candidates: [],
+    warehouse: Object.fromEntries(PRODUCTS.map(p => [p.id, 0])), whCap: 6000,
+    ledger: blankLedger(), lossStreak: 0, history: [], log: [],
+    rival: { cash: d.rivalCash, stores: [] }, weather: 'sun', gameOver: false, won: false, seq: 1,
+  };
+  const free = s.lots.slice().sort(() => rand() - 0.5);
+  for (let i = 0; i < d.rivalStart; i++) s.rival.stores.push({ lotId: free[i].id, rep: 55, price: rnd(0.98, 1.06), weak: 0 });
+  s.candidates = Array.from({ length: 8 }, () => newStaff());
+  s.weather = rollWeather(s.month);
+  return s;
+}
+export function blankLedger() { return { rev: 0, cogs: 0, wages: 0, rent: 0, spoil: 0, train: 0, other: 0 }; }
+export const dateText = (s) => `第 ${s.year} 年 ${s.month} 月 第 ${s.week} 週`;
+export function addLog(s, msg) { s.log.unshift(`${s.year}/${s.month}/W${s.week}　${msg}`); s.log.length = Math.min(s.log.length, 80); }
+
+// ---------- 開店 ----------
+export function openStore(s, lotId) {
+  const lot = lotById(s, lotId);
+  if (!lot) return '找不到這塊地';
+  if (s.stores.some(x => x.lotId === lotId) || s.rival.stores.some(r => r.lotId === lotId)) return '這塊地已經有店了';
+  const cost = openCost(s, lot);
+  if (s.cash < cost) return `資金不足，需要 $${fmt(cost)}`;
+  s.cash -= cost;
+  const prices = Object.fromEntries(PRODUCTS.map(p => [p.id, p.ref]));
+  const st = {
+    id: newId('st'), lotId, w: lot.w, d: lot.d, door: Math.floor(lot.w / 2) - 1, rep: 50,
+    fixtures: [], prices, schedule: [[], [], []], last: null, opened: s.day, idx: s.stores.length,
+  };
+  s.stores.push(st);
+  addLog(s, `🎉 ${s.brand}・${storeName(s, st)} 開張`);
+  return null;
+}
+export function storeName(s, st) {
+  const lot = lotById(s, st.lotId);
+  return (s.stores.indexOf(st) === 0 ? '總店' : `${s.stores.indexOf(st) + 1} 號店`) + `（${DISTRICTS[lot.district].name}）`;
+}
+
+// ---------- 店面格子與擺設 ----------
+const DIRS = [[0, 1], [1, 0], [0, -1], [-1, 0]]; // rot 0：面向前門（+z）
+export function footprint(f) {
+  const F = FIXTURES[f.type]; const odd = f.rot % 2 === 1;
+  const fw = odd ? F.d : F.w, fd = odd ? F.w : F.d; const cells = [];
+  for (let i = 0; i < fw; i++) for (let j = 0; j < fd; j++) cells.push([f.x + i, f.z + j]);
+  return cells;
+}
+export function accessCells(f) {
+  const F = FIXTURES[f.type]; const odd = f.rot % 2 === 1;
+  const fw = odd ? F.d : F.w, fd = odd ? F.w : F.d; const out = [];
+  if (f.rot === 0) for (let i = 0; i < fw; i++) out.push([f.x + i, f.z + fd]);
+  if (f.rot === 2) for (let i = 0; i < fw; i++) out.push([f.x + i, f.z - 1]);
+  if (f.rot === 1) for (let j = 0; j < fd; j++) out.push([f.x + fw, f.z + j]);
+  if (f.rot === 3) for (let j = 0; j < fd; j++) out.push([f.x - 1, f.z + j]);
+  return out;
+}
+export const entryCells = (st) => [[st.door, st.d - 1], [st.door + 1, st.d - 1]];
+const key = (x, z) => x + ',' + z;
+
+export function occupancy(st, ignoreId) {
+  const occ = new Map();
+  st.fixtures.forEach(f => { if (f.id !== ignoreId) footprint(f).forEach(([x, z]) => occ.set(key(x, z), f.id)); });
+  return occ;
+}
+export function canPlace(st, type, x, z, rot, ignoreId) {
+  const f = { type, x, z, rot };
+  const occ = occupancy(st, ignoreId);
+  const ent = new Set(entryCells(st).map(c => key(...c)));
+  for (const [cx, cz] of footprint(f)) {
+    if (cx < 0 || cz < 0 || cx >= st.w || cz >= st.d) return '超出店面範圍';
+    if (occ.has(key(cx, cz))) return '這裡已經有東西了';
+    if (ent.has(key(cx, cz))) return '不能擋住大門';
+  }
+  const acc = accessCells(f).filter(([ax, az]) => ax >= 0 && az >= 0 && ax < st.w && az < st.d && !occ.has(key(ax, az)));
+  if (!acc.length) return '正面被擋住了，客人拿不到';
+  return null;
+}
+export function placeFixture(s, st, type, x, z, rot, free = false) {
+  const err = canPlace(st, type, x, z, rot); if (err) return err;
+  const F = FIXTURES[type];
+  if (!free) { if (s.cash < F.cost) return '資金不足'; s.cash -= F.cost; }
+  // 預設放進還沒擺的商品
+  const shown = new Set(st.fixtures.flatMap(f => f.slots));
+  const cands = PRODUCTS.filter(p => F.cats.includes(p.cat));
+  const slots = [];
+  for (let i = 0; i < F.slots; i++) {
+    const p = cands.find(c => !shown.has(c.id) && !slots.includes(c.id)) || cands[i % Math.max(1, cands.length)];
+    slots.push(p ? p.id : null);
+  }
+  const f = { id: newId('f'), type, x, z, rot, slots, stock: slots.map(() => 0) };
+  st.fixtures.push(f);
+  return null;
+}
+export function moveFixture(st, fid, x, z, rot) {
+  const f = st.fixtures.find(q => q.id === fid); if (!f) return '找不到';
+  const err = canPlace(st, f.type, x, z, rot, fid); if (err) return err;
+  Object.assign(f, { x, z, rot }); return null;
+}
+export function sellFixture(s, st, fid) {
+  const f = st.fixtures.find(q => q.id === fid); if (!f) return;
+  f.slots.forEach((pid, i) => { if (pid) s.warehouse[pid] += f.stock[i] || 0; });
+  s.cash += Math.round(FIXTURES[f.type].cost * 0.6);
+  st.fixtures = st.fixtures.filter(q => q !== f);
+}
+export function setSlot(s, st, fid, i, pid) {
+  const f = st.fixtures.find(q => q.id === fid); if (!f) return;
+  if (f.slots[i] && f.stock[i]) s.warehouse[f.slots[i]] += f.stock[i];
+  f.slots[i] = pid || null; f.stock[i] = 0;
+}
+
+// BFS 走道
+export function walkGrid(st) {
+  const occ = occupancy(st);
+  const ok = (x, z) => x >= 0 && z >= 0 && x < st.w && z < st.d && !occ.has(key(x, z));
+  return { ok, occ };
+}
+export function bfs(st, from, grid = walkGrid(st)) {
+  const dist = new Map(), prev = new Map(); const q = [from]; dist.set(key(...from), 0);
+  for (let h = 0; h < q.length; h++) {
+    const [x, z] = q[h]; const d0 = dist.get(key(x, z));
+    for (const [dx, dz] of DIRS) {
+      const nx = x + dx, nz = z + dz, k = key(nx, nz);
+      if (!grid.ok(nx, nz) || dist.has(k)) continue;
+      dist.set(k, d0 + 1); prev.set(k, [x, z]); q.push([nx, nz]);
+    }
+  }
+  return { dist, prev };
+}
+function pathFrom(b, from, to) {
+  const out = []; let cur = to;
+  while (cur && key(...cur) !== key(...from)) { out.push(cur); cur = b.prev.get(key(...cur)); }
+  return out.reverse();
+}
+
+export function counterNear(st, f) {
+  const counters = st.fixtures.filter(c => FIXTURES[c.type].isCounter);
+  const cc = new Set(counters.flatMap(c => footprint(c).map(p => key(...p))));
+  return footprint(f).some(([x, z]) => DIRS.some(([dx, dz]) => cc.has(key(x + dx, z + dz))));
+}
+
+export function checkLayout(st) {
+  const problems = [];
+  const grid = walkGrid(st);
+  const b = bfs(st, entryCells(st)[0], grid);
+  const reach = (f) => accessCells(f).some(c => b.dist.has(key(...c)));
+  const counters = st.fixtures.filter(f => FIXTURES[f.type].isCounter);
+  if (!counters.length) problems.push('還沒有收銀櫃台，沒辦法結帳');
+  const bad = [];
+  st.fixtures.forEach(f => {
+    if (!reach(f)) { bad.push(f.id); problems.push(`${FIXTURES[f.type].name}被擋住了，客人走不到`); }
+    else if (FIXTURES[f.type].needCounter && !counterNear(st, f)) { bad.push(f.id); problems.push(`${FIXTURES[f.type].name}要緊貼櫃台，店員才顧得到`); }
+  });
+  if (!st.fixtures.some(f => f.slots.some(Boolean))) problems.push('店裡沒有任何商品陳列');
+  return { ok: !problems.length, problems, bad, dist: b.dist };
+}
+
+// 範本：幫玩家擺一套可以直接營業的配置
+export function applyTemplate(s, st) {
+  st.fixtures.forEach(f => f.slots.forEach((pid, i) => { if (pid) s.warehouse[pid] += f.stock[i] || 0; }));
+  const refund = st.fixtures.reduce((a, f) => a + FIXTURES[f.type].cost, 0);
+  s.cash += refund; st.fixtures = [];
+  const W = st.w, D = st.d, dx = st.door;
+  const tryPut = (type, x, z, rot) => {
+    if (canPlace(st, type, x, z, rot)) return false;
+    placeFixture(s, st, type, x, z, rot);
+    const chk = checkLayout(st);
+    const f = st.fixtures[st.fixtures.length - 1];
+    if (chk.bad.length && !FIXTURES[type].isCounter) { sellFixture(s, st, f.id); s.cash -= Math.round(FIXTURES[type].cost * 0.4); return false; }
+    return true;
+  };
+  // 收銀櫃台：門的右手邊，面向店內
+  tryPut('counter', dx + 3, D - 2, 2);
+  tryPut('hot', dx + 2, D - 2, 2);
+  tryPut('coffee', dx + 5, D - 2, 2);
+  // 後牆：冷藏櫃與鮮食櫃
+  const back = ['fridge', 'fridge', 'chiller', 'fridge', 'chiller', 'fridge'];
+  for (let x = 0, i = 0; x + 1 < W; x += 2, i++) tryPut(back[i % back.length], x, 0, 0);
+  // 中島貨架
+  const xs = W >= 11 ? [1, 3, 6, 8] : W >= 9 ? [1, 3, 6] : [1, 4];
+  xs.forEach(x => { if (D >= 7) { tryPut('shelf', x, 2, 2); tryPut('shelf', x, 3, 0); } else tryPut('shelf', x, 2, 0); });
+  // 門邊：冰櫃與書報
+  tryPut('freezer', 0, D - 3, 1) || tryPut('freezer', 0, D - 2, 0);
+  tryPut('rack', dx - 1, D - 1, 2) || tryPut('rack', 0, D - 1, 1);
+  if (W >= 11) tryPut('shelf', W - 1, 2, 3);
+  return checkLayout(st);
+}
+
+// ---------- 員工 ----------
+export function newStaff(q = 0) {
+  const st = () => clamp(rint(1, 3) + (rand() < 0.15 + q * 0.2 ? 1 : 0) + q, 1, 5);
+  const p = { id: newId('p'), name: pick(SURNAMES) + pick(GIVEN), sta: st(), spd: st(), fri: st(), care: st(), mood: rint(55, 75), days: 0, trained: -1 };
+  p.trait = rand() < 0.75 ? pick(Object.keys(TRAITS)) : null;
+  const sum = p.sta + p.spd + p.fri + p.care;
+  p.expect = Math.max(MIN_WAGE, Math.round(MIN_WAGE + (sum - 6) * 9 + rnd(0, 18) - (p.trait === 'student' ? 14 : 0)));
+  p.wage = p.expect;
+  p.look = { hair: pick(['#2b1d14', '#1a1a1a', '#6b3f22', '#b9813a', '#7a7a7a']), skin: pick(['#f6d3b0', '#efc39b', '#e2ae84']), female: rand() < 0.5 };
+  return p;
+}
+export const staffLevel = (p) => (p.sta + p.spd + p.fri + p.care) / 4;
+export const staffStore = (s, pid) => s.stores.find(st => st.schedule.some(sh => sh.includes(pid)));
+export function hire(s, pid) {
+  const i = s.candidates.findIndex(c => c.id === pid); if (i < 0) return '找不到';
+  if (s.staff.length >= 8 * Math.max(1, s.stores.length) + 2) return '人太多了，先開分店吧';
+  s.staff.push(s.candidates.splice(i, 1)[0]); return null;
+}
+export function fireStaff(s, pid) {
+  s.stores.forEach(st => st.schedule = st.schedule.map(sh => sh.filter(x => x !== pid)));
+  s.staff = s.staff.filter(p => p.id !== pid);
+}
+export function toggleShift(s, st, shift, pid) {
+  const p = s.staff.find(x => x.id === pid); if (!p) return;
+  const sh = st.schedule[shift];
+  if (sh.includes(pid)) { st.schedule[shift] = sh.filter(x => x !== pid); return null; }
+  const other = staffStore(s, pid);
+  if (other && other !== st) return `${p.name} 已經排在 ${storeName(s, other)}，一個人只能待一家店`;
+  if (shift === 2 && p.trait === 'student') return '工讀生不能排大夜班';
+  if (sh.length >= 3) return '一班最多 3 個人';
+  sh.push(pid); return null;
+}
+export const trainCost = (p, k) => 6000 * p[k];
+export function train(s, pid, k) {
+  const p = s.staff.find(x => x.id === pid); if (!p) return;
+  if (p.trained === s.day) return '這週已經訓練過了';
+  if (p[k] >= 5) return '已經滿級';
+  const c = trainCost(p, k); if (s.cash < c) return '資金不足';
+  s.cash -= c; s.ledger.train += c; p[k]++; p.trained = s.day; p.mood = clamp(p.mood + 4, 0, 100); p.expect += 8;
+  return null;
+}
+export function bonus(s, pid) {
+  const p = s.staff.find(x => x.id === pid); if (!p) return;
+  if (s.cash < 5000) return '資金不足';
+  s.cash -= 5000; s.ledger.other += 5000; p.mood = clamp(p.mood + 15, 0, 100); return null;
+}
+export function jobAd(s) {
+  if (s.cash < 8000) return '資金不足';
+  if (s.candidates.length >= 14) return '應徵者已經夠多了';
+  s.cash -= 8000; s.ledger.other += 8000;
+  for (let i = 0; i < 4; i++) s.candidates.push(newStaff(rand() < 0.25 ? 1 : 0));
+  return null;
+}
+
+// ---------- 進貨 ----------
+export const whUsed = (s) => PRODUCTS.reduce((a, p) => a + s.warehouse[p.id], 0);
+export function buy(s, pid, qty) {
+  qty = Math.min(Math.floor(qty), s.whCap - whUsed(s));
+  if (qty <= 0) return '倉庫滿了';
+  const c = PROD[pid].cost;
+  if (s.cash < c * qty) qty = Math.floor(s.cash / c);
+  if (qty <= 0) return '資金不足';
+  s.cash -= c * qty; s.warehouse[pid] += qty; return null;
+}
+export function soldEverywhere(s) { const set = new Set(); s.stores.forEach(st => st.fixtures.forEach(f => f.slots.forEach(p => p && set.add(p)))); return set; }
+export function suggest(s, pid) {
+  if (!soldEverywhere(s).has(pid)) return 0;
+  const shelf = s.stores.reduce((a, st) => a + st.fixtures.reduce((b, f) => b + f.slots.reduce((c, q, i) => c + (q === pid ? f.stock[i] : 0), 0), 0), 0);
+  const cap = s.stores.reduce((a, st) => a + st.fixtures.reduce((b, f) => b + f.slots.reduce((c, q) => c + (q === pid ? FIXTURES[f.type].cap : 0), 0), 0), 0);
+  const last = s.lastSold?.[pid];
+  let want = last != null ? Math.ceil((last + (s.lastMissed?.[pid] || 0) * 0.7) * 1.15) : Math.ceil(cap * 1.6);
+  want = Math.max(want, cap);
+  const b = boostsFor(s);
+  want = Math.ceil(want * (b[pid] || 1) / (s.lastBoost?.[pid] || 1));
+  return Math.max(0, want - s.warehouse[pid] - shelf);
+}
+export function autoBuy(s) {
+  let spent = 0; const before = s.cash; let msg = null;
+  for (const p of PRODUCTS) { const q = suggest(s, p.id); if (q) { const e = buy(s, p.id, q); if (e) { msg = e; if (e === '資金不足') break; } } }
+  spent = before - s.cash; return { spent, msg };
+}
+export const whUpCost = (s) => 60000 + (s.whCap - 6000) * 10;
+export function upgradeWarehouse(s) { const c = whUpCost(s); if (s.cash < c) return '資金不足'; s.cash -= c; s.whCap += 3000; return null; }
+
+// ---------- 天氣節慶 ----------
+export function rollWeather(m) {
+  const r = rand(); const summer = m >= 6 && m <= 9, winter = m === 12 || m <= 2;
+  if (summer && r < 0.08) return 'typhoon';
+  if (summer && r < 0.35) return 'hot';
+  if (winter && r < 0.2) return 'cold';
+  if (r < 0.55) return 'sun';
+  if (r < 0.75) return 'cloud';
+  return 'rain';
+}
+export const festival = (s) => FESTIVALS.find(f => f.m === s.month && f.w === s.week) || null;
+export function boostsFor(s) {
+  const b = {}; const mul = (src) => { if (src) for (const k in src) b[k] = (b[k] || 1) * src[k]; };
+  const m = s.month;
+  if (m >= 6 && m <= 9) mul({ water: 1.4, tea: 1.3, soda: 1.3, popsicle: 2, icecream: 1.6, oden: 0.5 });
+  if (m === 12 || m <= 2) mul({ oden: 1.8, egg: 1.4, coffee: 1.2, popsicle: 0.4, icecream: 0.5 });
+  mul(WEATHER[s.weather].boost); const f = festival(s); if (f) mul(f.boost);
+  return b;
+}
+
+// ---------- 價格與口碑 ----------
+export function buyProb(ratio) {
+  if (ratio <= 0.85) return 1;
+  if (ratio <= 1.0) return 1 - (ratio - 0.85) * 0.4;
+  if (ratio <= 1.35) return 0.94 - (ratio - 1) * 1.1;
+  return Math.max(0, 0.555 - (ratio - 1.35) * 1.3);
+}
+export function priceIndex(st) {
+  const shown = [...new Set(st.fixtures.flatMap(f => f.slots).filter(Boolean))];
+  if (!shown.length) return 1;
+  return shown.reduce((a, id) => a + st.prices[id] / PROD[id].ref, 0) / shown.length;
+}
+const repMult = (rep) => 0.6 + rep / 100 * 0.8;
+function storeScore(st) { return repMult(st.rep) * clamp(1 + (1.05 - priceIndex(st)) * 0.8, 0.7, 1.3); }
+const rivalScore = (r) => repMult(r.rep) * clamp(1 + (1.05 - r.price) * 0.8, 0.7, 1.3);
+
+export function storeTraffic(s, st) {
+  const lot = lotById(s, st.lotId); const me = storeScore(st);
+  let comp = 0;
+  s.stores.forEach(o => { if (o !== st && cheb(lotById(s, o.lotId), lot) <= 1) comp += storeScore(o) * 0.6; });
+  s.rival.stores.forEach(r => { if (cheb(lotById(s, r.lotId), lot) <= 1) comp += rivalScore(r) * 0.6; });
+  const share = comp ? Math.min(1, me / (me + comp) * 1.35) : 1;
+  const f = festival(s);
+  return Math.round(lot.traffic * Math.min(1.4, me) * share * WEATHER[s.weather].traffic * (f?.traffic || 1) * (st.harass ? 0.85 : 1));
+}
+
+// ---------- 一天的營業模擬 ----------
+const STEP = 0.18;     // 走一格要幾分鐘
+const DAY_MIN = 1440;  // 06:00 開始的 24 小時
+const shiftOf = (t) => t < 480 ? 0 : t < 960 ? 1 : 2;
+const hourToT = (h) => ((h - 6 + 24) % 24) * 60;
+
+export function simulateStore(s, st, boosts) {
+  const lot = lotById(s, st.lotId); const D = DISTRICTS[lot.district];
+  const layout = checkLayout(st);
+  const badSet = new Set(layout.bad);
+  const grid = walkGrid(st);
+  const entry = entryCells(st)[0];
+  const outside = [st.door, st.d + 1];
+  const staffById = Object.fromEntries(s.staff.map(p => [p.id, p]));
+  const sched = st.schedule.map(sh => sh.map(id => staffById[id]).filter(Boolean));
+  // 遲到：常遲到的人有 30% 機率晚一小時
+  const lateMap = {}; sched.forEach(sh => sh.forEach(p => { if (p.trait === 'late' && rand() < 0.3) lateMap[p.id] = true; }));
+  const onDuty = (t) => { const sh = shiftOf(t); return sched[sh].filter(p => !(lateMap[p.id] && t - sh * 480 < 60)); };
+
+  // 設備資訊
+  const counters = st.fixtures.filter(f => FIXTURES[f.type].isCounter && !badSet.has(f.id));
+  const counterAcc = counters.map(c => accessCells(c).find(([x, z]) => grid.ok(x, z)) || accessCells(c)[0]);
+  const live = st.fixtures.filter(f => !FIXTURES[f.type].isCounter && !badSet.has(f.id));
+  const accOf = new Map(); // 走道格 → 面對它的設備
+  live.forEach(f => accessCells(f).forEach(c => { const k = key(...c); if (!accOf.has(k)) accOf.set(k, []); accOf.get(k).push(f); }));
+  const nearCounter = new Set();
+  live.forEach(f => { if (accessCells(f).some(([x, z]) => counterAcc.some(([cx, cz]) => Math.abs(cx - x) + Math.abs(cz - z) <= 2))) nearCounter.add(f.id); });
+  const nearDoor = new Set();
+  live.forEach(f => { if (accessCells(f).some(([x, z]) => Math.abs(x - entry[0]) + Math.abs(z - entry[1]) <= 3)) nearDoor.add(f.id); });
+  const where = {}; // 商品 → [{f, i}]
+  live.forEach(f => f.slots.forEach((pid, i) => { if (pid) (where[pid] ||= []).push({ f, i }); }));
+  const fromEntry = bfs(st, entry, grid);
+  const bfsCache = new Map();
+  const bfsAt = (c) => { const k = key(...c); if (!bfsCache.has(k)) bfsCache.set(k, bfs(st, c, grid)); return bfsCache.get(k); };
+  const bestAcc = (f, b) => { let best = null, bd = 1e9; accessCells(f).forEach(c => { const d = b.dist.get(key(...c)); if (d != null && d < bd) { bd = d; best = c; } }); return best; };
+
+  // 開店前把架子補滿
+  const cap = (f) => FIXTURES[f.type].cap;
+  live.forEach(f => f.slots.forEach((pid, i) => { if (!pid) return; const need = cap(f) - f.stock[i]; const g = Math.min(need, s.warehouse[pid]); f.stock[i] += g; s.warehouse[pid] -= g; }));
+
+  // 補貨（店員有空時從倉庫補）
+  let lastT = 0, restockPool = 0; let restocked = 0;
+  const allSlots = []; live.forEach(f => f.slots.forEach((pid, i) => { if (pid) allSlots.push({ f, i, pid }); }));
+  function restockUntil(t) {
+    for (let m = lastT; m < t; m += 10) {
+      const span = Math.min(10, t - m);
+      restockPool += onDuty(m).reduce((a, p) => a + (0.25 + 0.1 * p.care) * (p.trait === 'quick' ? 2 : 1), 0) * span;
+    }
+    lastT = t;
+    while (restockPool >= 1) {
+      let worst = null, wr = 0.7;
+      for (const sl of allSlots) { const r = sl.f.stock[sl.i] / cap(sl.f); if (r < wr && s.warehouse[sl.pid] > 0) { wr = r; worst = sl; } }
+      if (!worst) { restockPool = Math.min(restockPool, 30); break; }
+      const g = Math.min(Math.floor(restockPool), cap(worst.f) - worst.f.stock[worst.i], s.warehouse[worst.pid]);
+      if (g <= 0) break;
+      worst.f.stock[worst.i] += g; s.warehouse[worst.pid] -= g; restockPool -= g; restocked += g;
+    }
+  }
+
+  // 產生客人
+  const traffic = layout.ok || counters.length ? storeTraffic(s, st) : 0;
+  const arrivals = [];
+  for (const [type, share] of Object.entries(D.mix)) {
+    const T = CUSTOMER_TYPES[type]; const hs = T.hours.reduce((a, b) => a + b, 0);
+    const n = Math.round(traffic * share * rnd(0.92, 1.08));
+    for (let i = 0; i < n; i++) {
+      const h = weighted(T.hours.map((w, hh) => [hh, w]));
+      arrivals.push({ type, t: hourToT(h) + rand() * 60 });
+    }
+    void hs;
+  }
+  arrivals.sort((a, b) => a.t - b.t);
+
+  const R = {
+    traffic, cust: 0, served: 0, closed: 0, rev: 0, cogs: 0, items: 0, impulse: 0, planned: 0,
+    mood: { happy: 0, ok: 0, pricey: 0, out: 0, angry: 0, none: 0 }, byType: {}, sold: {}, missed: {}, notSold: {},
+    fixSales: {}, waitSum: 0, waits: 0, shiftCust: [0, 0, 0],
+  };
+  const customers = [];
+  const snapshots = [];
+  let snapT = 0;
+  const snap = (t) => { snapshots.push({ t, stock: Object.fromEntries(live.map(f => [f.id, f.stock.slice()])) }); };
+  snap(0);
+
+  for (const a of arrivals) {
+    while (snapT + 60 <= a.t) { snapT += 60; restockUntil(snapT); snap(snapT); }
+    restockUntil(a.t);
+    const T = CUSTOMER_TYPES[a.type];
+    R.cust++; R.byType[a.type] = (R.byType[a.type] || 0) + 1;
+    if (!onDuty(a.t).length || !counters.length) { R.closed++; continue; }
+    R.shiftCust[shiftOf(a.t)]++;
+    // 想買什麼
+    const likes = Object.entries(T.like).map(([pid, w]) => [pid, w * (boosts[pid] || 1)]);
+    const nWant = 1 + (rand() < 0.45 * T.spend ? 1 : 0) + (rand() < 0.15 * T.spend ? 1 : 0);
+    const wants = []; for (let i = 0; i < nWant; i++) { const p = weighted(likes); if (!wants.includes(p)) wants.push(p); }
+    const c = { type: a.type, t0: a.t, path: [], emotes: [], bought: [], planned: wants.length };
+    const visited = new Set(); let impulseN = 0, notFound = 0, outN = 0, priceyN = 0;
+    let cur = entry; let t = a.t;
+    c.path.push([t, outside[0], outside[1]]); t += 0.4; c.path.push([t, cur[0], cur[1]]);
+    // 決定行程
+    const stops = [];
+    wants.forEach(pid => {
+      const locs = where[pid];
+      if (!locs) { notFound++; R.notSold[pid] = (R.notSold[pid] || 0) + 1; return; }
+      const withStock = locs.filter(l => l.f.stock[l.i] > 0);
+      const pool = withStock.length ? withStock : locs;
+      let best = pool[0], bd = 1e9;
+      pool.forEach(l => { const ac = bestAcc(l.f, fromEntry); const d = ac ? fromEntry.dist.get(key(...ac)) : 1e9; if (d < bd) { bd = d; best = l; } });
+      stops.push({ pid, f: best.f, i: best.i, planned: true });
+    });
+    if (rand() < T.browse && live.length) stops.push({ f: pick(live), browse: true });
+    // 依距離排序（就近先拿）
+    const ordered = []; let from = cur; const rest = stops.slice();
+    while (rest.length) {
+      const b = bfsAt(from); let bi = 0, bd = 1e9;
+      rest.forEach((sp, i) => { const ac = bestAcc(sp.f, b); const d = ac ? b.dist.get(key(...ac)) : 1e9; if (d < bd) { bd = d; bi = i; } });
+      const sp = rest.splice(bi, 1)[0]; sp.acc = bestAcc(sp.f, b); if (sp.acc) { ordered.push(sp); from = sp.acc; }
+    }
+    const tryImpulse = (cell) => {
+      const fs = accOf.get(key(...cell)); if (!fs) return;
+      for (const f of fs) {
+        if (visited.has(f.id)) continue; visited.add(f.id);
+        f.slots.forEach((pid, i) => {
+          if (!pid || impulseN >= 2 || f.stock[i] <= 0 || wants.includes(pid)) return;
+          const P = PROD[pid];
+          let p = 0.03 * P.impulse * ((T.like[pid] || 0) * 0.6 + 0.4) * TIER_MULT[FIXTURES[f.type].tiers[i]] * (boosts[pid] || 1);
+          if (nearCounter.has(f.id) && P.impulseZone) p *= 2.4; else if (nearCounter.has(f.id)) p *= 1.3;
+          if (nearDoor.has(f.id)) p *= 1.15;
+          p *= buyProb(st.prices[pid] / P.ref * (0.6 + 0.4 * T.sens) - (st.rep - 50) / 400);
+          if (rand() < p) { impulseN++; take(f, i, pid, true); }
+        });
+      }
+    };
+    const take = (f, i, pid, imp) => {
+      f.stock[i]--; c.bought.push({ pid, price: st.prices[pid], f: f.id, imp });
+      c.emotes.push([t, imp ? '✨' : '🛒']);
+    };
+    const walk = (to) => {
+      const b = bfsAt(cur); const steps = pathFrom(b, cur, to);
+      for (const stp of steps) { t += STEP; c.path.push([t, stp[0], stp[1]]); tryImpulse(stp); }
+      cur = to;
+    };
+    tryImpulse(cur);
+    for (const sp of ordered) {
+      walk(sp.acc); t += sp.browse ? 0.8 : 0.5; c.path.push([t, cur[0], cur[1]]);
+      if (sp.browse) { tryImpulse(cur); continue; }
+      visited.add(sp.f.id);
+      const P = PROD[sp.pid];
+      if (sp.f.stock[sp.i] <= 0) { outN++; R.missed[sp.pid] = (R.missed[sp.pid] || 0) + 1; c.emotes.push([t, '😞']); continue; }
+      const ratio = st.prices[sp.pid] / P.ref * (0.55 + 0.45 * T.sens) - (st.rep - 50) / 400;
+      const pr = buyProb(ratio) * (FIXTURES[sp.f.type].tiers[sp.i] === 'low' ? 0.96 : 1);
+      if (rand() < pr) take(sp.f, sp.i, sp.pid, false);
+      else { priceyN++; c.emotes.push([t, '❓']); }
+      // 在架前也可能順手拿同一座的其他東西
+      sp.f.slots.forEach((pid, i) => {
+        if (!pid || pid === sp.pid || impulseN >= 2 || sp.f.stock[i] <= 0 || wants.includes(pid)) return;
+        if (rand() < 0.04 * PROD[pid].impulse * TIER_MULT[FIXTURES[sp.f.type].tiers[i]] * buyProb(st.prices[pid] / PROD[pid].ref)) { impulseN++; take(sp.f, i, pid, true); }
+      });
+    }
+    // 去結帳或直接離開
+    if (c.bought.length) {
+      const b = bfsAt(cur); let ci = 0, bd = 1e9;
+      counterAcc.forEach((ac, i) => { const d = b.dist.get(key(...ac)); if (d != null && d < bd) { bd = d; ci = i; } });
+      walk(counterAcc[ci]); c.counter = ci; c.arrive = t;
+    } else {
+      walk(entry); t += 0.4; c.path.push([t, outside[0], outside[1]]); c.t1 = t;
+    }
+    c.notFound = notFound; c.outN = outN; c.priceyN = priceyN; c.impulseN = impulseN;
+    customers.push(c);
+  }
+  restockUntil(DAY_MIN);
+  snap(DAY_MIN);
+
+  // 排隊結帳
+  const regFree = counters.map(() => 0);
+  const queue = customers.filter(c => c.arrive != null).sort((a, b) => a.arrive - b.arrive);
+  for (const c of queue) {
+    const T = CUSTOMER_TYPES[c.type];
+    const duty = onDuty(c.arrive).slice().sort((a, b) => b.spd - a.spd);
+    const open = Math.max(1, Math.min(counters.length, duty.length));
+    let ri = c.counter < open ? c.counter : 0;
+    for (let i = 0; i < open; i++) if (regFree[i] < regFree[ri]) ri = i;
+    const cashier = duty[ri] || duty[0];
+    const start = Math.max(c.arrive, regFree[ri]);
+    const wait = start - c.arrive;
+    const friTol = cashier ? 1 + (cashier.fri - 3) * 0.08 + (cashier.trait === 'smile' ? 0.15 : 0) : 1;
+    c.register = ri; c.cashier = cashier?.name;
+    if (!cashier || wait > T.patience * friTol) {
+      // 等太久，東西放回去就走
+      c.angry = true; c.start = c.arrive + Math.min(wait, T.patience * friTol); c.end = c.start;
+      c.bought.forEach(b => { const f = st.fixtures.find(q => q.id === b.f); const i = f.slots.indexOf(b.pid); if (i >= 0) f.stock[i]++; });
+      c.emotes.push([c.end, '💢']);
+    } else {
+      const svc = (1.5 - 0.2 * (cashier.spd)) + 0.12 * c.bought.length + (c.bought.some(b => b.pid === 'coffee') ? 0.9 : 0) + (c.bought.some(b => PROD[b.pid].cat === 'hot') ? 0.3 : 0);
+      c.start = start; c.end = start + Math.max(0.4, svc); regFree[ri] = c.end;
+      R.waitSum += wait; R.waits++;
+    }
+    // 離開
+    const b = bfs(st, counterAcc[c.counter], grid); const steps = pathFrom(b, counterAcc[c.counter], entry);
+    let t = c.end; c.leave = [];
+    for (const stp of steps) { t += STEP; c.leave.push([t, stp[0], stp[1]]); }
+    t += 0.4; c.leave.push([t, outside[0], outside[1]]); c.t1 = t;
+  }
+
+  // 結算每位客人
+  for (const c of customers) {
+    let mood;
+    if (c.angry) mood = 'angry';
+    else if (c.outN && c.outN >= c.bought.length) mood = 'out';
+    else if (c.priceyN && c.priceyN >= c.bought.length) mood = 'pricey';
+    else if (!c.bought.length) mood = 'none';
+    else {
+      const avg = c.bought.reduce((a, b) => a + b.price / PROD[b.pid].ref, 0) / c.bought.length;
+      const wait = (c.start ?? c.arrive) - c.arrive;
+      mood = avg <= 1.02 && wait < 2 && !c.outN ? 'happy' : 'ok';
+    }
+    c.mood = mood; R.mood[mood]++;
+    if (!c.angry && c.bought.length) {
+      R.served++;
+      c.bought.forEach(b => {
+        const P = PROD[b.pid]; R.rev += b.price; R.cogs += P.cost; R.items++;
+        R.sold[b.pid] = (R.sold[b.pid] || 0) + 1;
+        const fs = (R.fixSales[b.f] ||= { rev: 0, n: 0, imp: 0 }); fs.rev += b.price; fs.n++; if (b.imp) { fs.imp++; R.impulse++; } else R.planned++;
+      });
+      c.emotes.push([c.end, { happy: '😄', ok: '🙂', pricey: '🙂', out: '😐', none: '🙂' }[mood]]);
+    } else if (!c.angry && !c.bought.length) {
+      c.emotes.push([c.t1 - 0.5, mood === 'out' ? '😞' : mood === 'pricey' ? '💸' : '😐']);
+    }
+  }
+  R.restocked = restocked;
+  R.layoutProblems = layout.problems;
+  return { R, replay: { customers, snapshots, sched: sched.map(sh => sh.map(p => ({ id: p.id, name: p.name, look: p.look }))), counterAcc } };
+}
+
+// 一整天（＝一週）
+export const WEEK = 7;
+export function simulateDay(s) {
+  const boosts = boostsFor(s);
+  const report = { date: dateText(s), weather: s.weather, fest: festival(s)?.name || null, stores: [], events: [], rev: 0, cogs: 0, wages: 0, spoil: 0 };
+  rivalDaily(s, report);
+  const replays = {}; const sold = {}; const missed = {};
+  for (const st of s.stores) {
+    const { R, replay } = simulateStore(s, st, boosts);
+    replays[st.id] = replay;
+    // 口碑
+    const n = Math.max(1, R.cust - R.closed);
+    const M = R.mood;
+    let d = (M.happy * 1 + M.ok * 0.35 - M.pricey * 0.4 - M.out * 0.8 - M.angry * 1.4 - M.none * 0.25) / n * 8;
+    const ids = st.schedule.flat(); const team = s.staff.filter(p => ids.includes(p.id));
+    if (team.length) d += (team.reduce((a, p) => a + p.fri + (p.trait === 'smile' ? 1 : 0), 0) / team.length - 3) * 0.5;
+    if (R.closed > R.cust * 0.2) d -= 3;
+    d += (50 - st.rep) * 0.03;
+    d = clamp(d, -6, 6); st.rep = clamp(st.rep + d, 0, 100); R.repDelta = d;
+    st.last = R; st.harass = 0;
+    report.stores.push({ id: st.id, name: storeName(s, st), ...R });
+    for (const k in R.sold) sold[k] = (sold[k] || 0) + R.sold[k];
+    for (const k in R.missed) missed[k] = (missed[k] || 0) + R.missed[k];
+    report.rev += R.rev * WEEK; report.cogs += R.cogs * WEEK;
+  }
+  // 薪水（每班 8 小時 × 7 天）
+  s.staff.forEach(p => { const n = s.stores.reduce((a, st) => a + st.schedule.filter(sh => sh.includes(p.id)).length, 0); report.wages += n * 8 * p.wage * WEEK; });
+  // 報廢：熱食打烊全丟；鮮食架上與倉庫各壞 35%
+  let spoil = 0;
+  s.stores.forEach(st => st.fixtures.forEach(f => f.slots.forEach((pid, i) => {
+    if (!pid) return; const P = PROD[pid];
+    if (P.dayEnd) { spoil += f.stock[i] * P.cost; f.stock[i] = 0; }
+    else if (P.perish) { const k = Math.floor(f.stock[i] * 0.35); spoil += k * P.cost; f.stock[i] -= k; }
+  })));
+  PRODUCTS.forEach(P => { if (P.perish || P.dayEnd) { const k = Math.floor(s.warehouse[P.id] * (P.dayEnd ? 0.15 : 0.35)); spoil += k * P.cost; s.warehouse[P.id] -= k; } });
+  // 「一天代表一週」：畫面上看到的是代表性的一天，其餘六天由廠商自動補同樣的貨
+  report.spoil = spoil * WEEK;
+  const dayCogs = report.cogs / WEEK;
+  s.cash += report.rev - dayCogs * (WEEK - 1) - spoil * (WEEK - 1) - report.wages;
+  Object.assign(s.ledger, { rev: s.ledger.rev + report.rev, cogs: s.ledger.cogs + report.cogs, wages: s.ledger.wages + report.wages, spoil: s.ledger.spoil + report.spoil });
+  report.profit = report.rev - report.cogs - report.wages - report.spoil;
+  s.lastSold = sold; s.lastMissed = missed; s.lastBoost = boosts;
+
+  staffEndOfDay(s, report);
+
+  s.day++;
+  let month = null;
+  if (s.week === 4) { month = endMonth(s); s.week = 1; s.month++; if (s.month > 12) { s.month = 1; s.year++; } } else s.week++;
+  s.weather = rollWeather(s.month);
+  s.lastReport = report;
+  return { report, month, replays };
+}
+
+function staffEndOfDay(s, report) {
+  const quits = [];
+  s.staff.forEach(p => {
+    p.days++;
+    const st = staffStore(s, p.id);
+    const shifts = st ? st.schedule.map((sh, i) => sh.includes(p.id) ? i : -1).filter(i => i >= 0) : [];
+    let dm = clamp((p.wage / p.expect - 1) * (p.trait === 'picky' ? 45 : 25), -7, 6);
+    if (!shifts.length) dm -= 4;
+    if (shifts.length >= 2) dm -= 9 * (shifts.length - 1) - (p.sta - 3) * 2;
+    if (shifts.includes(2) && p.trait !== 'owl') dm -= 2.5 - p.sta * 0.3;
+    if (st && st.last) {
+      shifts.forEach(i => { const per = st.last.shiftCust[i] / Math.max(1, st.schedule[i].length); if (per > 160) dm -= Math.min(6, (per - 160) / 25); });
+      dm += (st.rep - 50) * 0.04;
+    }
+    dm += (62 - p.mood) * 0.06;
+    if (p.trait === 'loyal' && dm < 0) dm *= 0.55;
+    p.mood = clamp(p.mood + dm, 0, 100); p.lastMoodDelta = dm;
+    const lv = staffLevel(p);
+    let leave = null;
+    if (p.mood < 20 && rand() < 0.4) leave = `😢 ${p.name} 遞了辭呈：「這裡做不下去了……」`;
+    else if (p.mood < 35 && rand() < 0.1) leave = `😕 ${p.name} 說家裡有事，不做了。`;
+    else if (lv >= 3.25 && p.mood < 55 && p.trait !== 'loyal' && rand() < 0.04 && s.rival.stores.length) leave = `🐳 ${p.name} 被${RIVAL_NAME}用高薪挖走了！`;
+    if (leave) quits.push([p.id, leave]);
+  });
+  quits.forEach(([id, msg]) => { fireStaff(s, id); report.events.push(msg); addLog(s, msg); });
+}
+
+function endMonth(s) {
+  const rent = s.stores.reduce((a, st) => a + lotById(s, st.lotId).rent, 0);
+  s.cash -= rent; s.ledger.rent += rent;
+  const L = s.ledger; const profit = L.rev - L.cogs - L.wages - L.rent - L.spoil - L.train - L.other;
+  const rep = { label: `第 ${s.year} 年 ${s.month} 月`, ...L, profit, cash: s.cash, events: [] };
+  s.history.push({ label: `${s.year}/${s.month}`, profit, rev: L.rev, cash: s.cash, stores: s.stores.length });
+  s.lossStreak = profit < 0 ? s.lossStreak + 1 : 0;
+  if (s.lossStreak >= 2 || s.cash < 0) { s.gameOver = true; rep.events.push(s.cash < 0 ? '💀 現金見底，付不出房租……' : '💀 連續兩個月虧損，銀行抽銀根了……'); }
+  else if (s.lossStreak === 1) rep.events.push('⚠️ 本月虧損！下個月再虧就會破產。');
+  s.ledger = blankLedger();
+  const keep = s.candidates.slice(0, 2);
+  s.candidates = [...keep, ...Array.from({ length: 4 + s.stores.length }, (_, i) => newStaff(i === 0 && s.stores.length > 2 ? 1 : 0))].slice(0, 12);
+  rivalMonthly(s, rep);
+  if (!s.won && s.stores.length >= 6 && s.cash >= 5000000) { s.won = true; rep.events.push('🏆 6 家店、現金 500 萬，你成了巷口便利王！可以繼續玩。'); }
+  return rep;
+}
+
+// ---------- 對手 ----------
+function rivalDaily(s, report) {
+  if (!s.stores.length || !s.rival.stores.length) return;
+  if (rand() < 0.1) {
+    const st = pick(s.stores); st.harass = 1;
+    report.events.push(`😤 ${RIVAL_NAME}在「${storeName(s, st)}」附近發免費試喝，搶走一些客人`);
+  }
+}
+function rivalMonthly(s, rep) {
+  const R = s.rival; const d = DIFFICULTY[s.diff] || DIFFICULTY.mom;
+  R.stores.forEach(r => {
+    const rl = lotById(s, r.lotId);
+    const mine = s.stores.filter(st => cheb(lotById(s, st.lotId), rl) <= 1);
+    const my = mine.reduce((a, st) => a + storeScore(st), 0);
+    const share = rivalScore(r) / (rivalScore(r) + my * 0.8);
+    R.cash += Math.round(rl.traffic * share * 25 * 7 * 4 * 0.12 - rl.rent);
+    r.rep = clamp(r.rep + rnd(-3, 3) + (58 - r.rep) * 0.15, 10, 95);
+    r.weak = share < 0.4 ? r.weak + 1 : 0;
+  });
+  R.stores.filter(r => r.weak >= 3).forEach(r => rep.events.push(`🎉 ${RIVAL_NAME}（${lotById(s, r.lotId).name}）撐不下去，關門了！`));
+  R.stores = R.stores.filter(r => r.weak < 3);
+  R.cash += 80000;
+  if (R.cash > 500000 && R.stores.length < d.rivalMax && rand() < 0.5) {
+    const free = s.lots.filter(l => !s.stores.some(st => st.lotId === l.id) && !R.stores.some(r => r.lotId === l.id));
+    let best = null, bs = -1;
+    free.forEach(l => {
+      const near = s.stores.filter(st => cheb(lotById(s, st.lotId), l) <= 1).length;
+      const sc = l.traffic / Math.sqrt(l.rent) * (1 + 0.4 * near) * rnd(0.8, 1.2);
+      if (sc > bs) { bs = sc; best = l; }
+    });
+    if (best) { R.cash -= 450000; R.stores.push({ lotId: best.id, rep: 50, price: rnd(0.95, 1.05), weak: 0 }); rep.events.push(`🐳 ${RIVAL_NAME}在${DISTRICTS[best.district].name}「${best.name}」開了新店`); }
+  }
+}

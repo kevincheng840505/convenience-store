@@ -1,0 +1,11 @@
+{
+  "name": "convenience-store",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "巷口便利王：3D 便利商店經營模擬（瀏覽器遊戲）",
+  "scripts": {
+    "start": "python3 -m http.server 8080",
+    "test": "node --test tests/*.test.js"
+  }
+}

@@ -1,0 +1,485 @@
+// 3D 畫面：城市地圖與店內（Three.js）
+import * as THREE from 'three';
+import { OrbitControls } from '../vendor/OrbitControls.js';
+import { FIXTURES, PROD, DISTRICTS, CUSTOMER_TYPES, CITY_MAP } from './data.js';
+import { footprint, accessCells, entryCells } from './sim.js';
+
+const TAU = Math.PI * 2;
+const mat = (color, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.75, metalness: 0.02, ...extra });
+const BOX = new THREE.BoxGeometry(1, 1, 1);
+const box = (w, h, d, m, x = 0, y = 0, z = 0) => { const o = new THREE.Mesh(BOX, m); o.scale.set(w, h, d); o.position.set(x, y, z); o.castShadow = true; o.receiveShadow = true; return o; };
+
+function canvasTex(w, h, draw) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d'), w, h);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t;
+}
+const emojiCache = new Map();
+function emojiSprite(e, scale = 0.55) {
+  if (!emojiCache.has(e)) emojiCache.set(e, canvasTex(96, 96, (g) => {
+    g.fillStyle = '#fff'; g.strokeStyle = '#5a3a14'; g.lineWidth = 5;
+    g.beginPath(); g.roundRect(6, 6, 84, 70, 20); g.fill(); g.stroke();
+    g.beginPath(); g.moveTo(38, 74); g.lineTo(48, 90); g.lineTo(58, 74); g.fill();
+    g.font = '46px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(e, 48, 43);
+  }));
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: emojiCache.get(e), depthTest: false }));
+  s.scale.set(scale, scale, scale); s.renderOrder = 10; return s;
+}
+function textSprite(text, { bg = 'rgba(255,255,255,.92)', fg = '#3a2a18', size = 34, scale = 0.9 } = {}) {
+  const tmp = document.createElement('canvas').getContext('2d'); tmp.font = `bold ${size}px sans-serif`;
+  const w = Math.ceil(tmp.measureText(text).width) + 24, h = size + 18;
+  const t = canvasTex(w, h, (g) => { g.fillStyle = bg; g.beginPath(); g.roundRect(0, 0, w, h, 12); g.fill(); g.font = `bold ${size}px "Microsoft JhengHei","PingFang TC","Noto Sans TC",sans-serif`; g.fillStyle = fg; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(text, w / 2, h / 2 + 2); });
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, depthTest: false })); s.scale.set(scale * w / h * 0.32, scale * 0.32, 1); s.renderOrder = 9; return s;
+}
+
+// ---------- 人物 ----------
+const SKIN = new Map(); const matCache = (c) => { if (!SKIN.has(c)) SKIN.set(c, mat(c)); return SKIN.get(c); };
+export function makePerson({ shirt = '#4a8', skin = '#f6d3b0', hair = '#2b1d14', apron = false, female = false } = {}) {
+  const g = new THREE.Group();
+  const legs = new THREE.Group();
+  const legM = matCache('#3a3530');
+  const l1 = box(0.1, 0.28, 0.1, legM, -0.07, 0.14, 0); const l2 = box(0.1, 0.28, 0.1, legM, 0.07, 0.14, 0);
+  legs.add(l1, l2); g.add(legs);
+  const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.15, 0.22, 4, 10), matCache(shirt)); body.position.y = 0.5; body.castShadow = true; g.add(body);
+  if (apron) { const a = box(0.22, 0.24, 0.04, matCache('#f0731f'), 0, 0.46, 0.14); g.add(a); }
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.19, 16, 12), matCache(skin)); head.position.y = 0.88; head.castShadow = true; g.add(head);
+  const hairM = matCache(hair);
+  const cap = new THREE.Mesh(new THREE.SphereGeometry(0.2, 16, 10, 0, TAU, 0, Math.PI * 0.55), hairM); cap.position.y = 0.9; cap.rotation.x = -0.25; g.add(cap);
+  if (female) { const tail = box(0.16, 0.22, 0.08, hairM, 0, 0.8, -0.17); g.add(tail); }
+  const eyeM = matCache('#1d1410');
+  const e1 = new THREE.Mesh(new THREE.SphereGeometry(0.025, 6, 6), eyeM); e1.position.set(-0.07, 0.88, 0.175);
+  const e2 = e1.clone(); e2.position.x = 0.07; g.add(e1, e2);
+  const blush = matCache('#f3a0a0');
+  const b1 = new THREE.Mesh(new THREE.SphereGeometry(0.03, 6, 6), blush); b1.position.set(-0.11, 0.83, 0.15); const b2 = b1.clone(); b2.position.x = 0.11; g.add(b1, b2);
+  g.userData = { l1, l2 };
+  return g;
+}
+
+// ---------- 陳列設備模型（本地座標：正面朝 +z，寬 F.w、深 F.d） ----------
+function fixtureModel(type, f) {
+  const F = FIXTURES[type]; const g = new THREE.Group();
+  const W = F.w - 0.08, D = F.d - 0.12, H = F.h;
+  const slots = []; // 每格商品擺放的位置 {x,y,z,w,h,d,cols,rows}
+  const base = mat(F.color);
+  if (type === 'shelf') {
+    g.add(box(W, 0.08, D, mat('#b48a5a'), 0, 0.04, 0));
+    g.add(box(W, H, 0.06, base, 0, H / 2, -D / 2 + 0.03));
+    g.add(box(0.05, H, D, base, -W / 2, H / 2, 0), box(0.05, H, D, base, W / 2, H / 2, 0));
+    [0.12, 0.75].forEach(y => g.add(box(W, 0.04, D, mat('#d8bf92'), 0, y, 0)));
+    g.add(box(W, 0.04, D, mat('#d8bf92'), 0, H - 0.02, 0));
+    slots.push({ x: -W / 4, y: 0.79, w: W / 2 - 0.1, h: 0.3 }, { x: W / 4, y: 0.79, w: W / 2 - 0.1, h: 0.3 }, { x: -W / 4, y: 0.16, w: W / 2 - 0.1, h: 0.3 }, { x: W / 4, y: 0.16, w: W / 2 - 0.1, h: 0.3 });
+  } else if (type === 'fridge') {
+    g.add(box(W, H, D, mat('#e9f1f5'), 0, H / 2, -0.02));
+    g.add(box(W - 0.1, H - 0.25, 0.02, new THREE.MeshStandardMaterial({ color: '#bfe8ff', transparent: true, opacity: 0.25, roughness: 0.1 }), 0, H / 2, D / 2 + 0.02));
+    g.add(box(W, 0.18, D + 0.02, mat('#3f8f4a'), 0, H - 0.09, 0));
+    const inner = new THREE.PointLight('#dff4ff', 0.6, 1.6); inner.position.set(0, H - 0.4, 0.2); g.add(inner);
+    [0.2, 0.95].forEach(y => g.add(box(W - 0.1, 0.03, D - 0.1, mat('#cfd8dc'), 0, y, 0)));
+    slots.push({ x: -W / 4, y: 0.98, w: W / 2 - 0.15, h: 0.34 }, { x: W / 4, y: 0.98, w: W / 2 - 0.15, h: 0.34 }, { x: -W / 4, y: 0.23, w: W / 2 - 0.15, h: 0.34 }, { x: W / 4, y: 0.23, w: W / 2 - 0.15, h: 0.34 });
+  } else if (type === 'chiller') {
+    g.add(box(W, 0.5, D, mat('#e8eeea'), 0, 0.25, 0));
+    g.add(box(W, H - 0.5, 0.1, base, 0, 0.5 + (H - 0.5) / 2, -D / 2 + 0.05));
+    g.add(box(W, 0.1, D * 0.6, mat('#3f8f4a'), 0, H - 0.05, -D * 0.2));
+    g.add(box(W - 0.1, 0.03, D - 0.2, mat('#dfe8e2'), 0, 0.92, -0.05));
+    const third = (W - 0.15) / 3;
+    [-1, 0, 1].forEach(i => slots.push({ x: i * third, y: 0.52, w: third - 0.08, h: 0.2, flat: true }));
+  } else if (type === 'freezer') {
+    g.add(box(W, H, D, mat('#f2f6fa'), 0, H / 2, 0));
+    g.add(box(W - 0.1, 0.02, D - 0.1, new THREE.MeshStandardMaterial({ color: '#cdeeff', transparent: true, opacity: 0.35, roughness: 0.05 }), 0, H + 0.01, 0));
+    slots.push({ x: -W / 4, y: H - 0.22, w: W / 2 - 0.12, h: 0.18, flat: true }, { x: W / 4, y: H - 0.22, w: W / 2 - 0.12, h: 0.18, flat: true });
+  } else if (type === 'hot') {
+    g.add(box(W, 0.9, D, mat('#d9b48a'), 0, 0.45, 0));
+    g.add(box(W - 0.1, 0.28, D - 0.15, new THREE.MeshStandardMaterial({ color: '#ffe6c0', transparent: true, opacity: 0.35 }), 0, 1.05, 0));
+    g.add(box(W, 0.06, D, mat('#b8323a'), 0, 1.22, 0));
+    slots.push({ x: -0.2, y: 0.92, w: 0.34, h: 0.12, flat: true }, { x: 0.2, y: 0.92, w: 0.34, h: 0.12, flat: true });
+  } else if (type === 'rack') {
+    g.add(box(W, 0.06, D, mat('#8a6a4a'), 0, 0.03, 0));
+    g.add(box(W, H, 0.05, base, 0, H / 2, -D / 2 + 0.05));
+    [0.3, 0.75, 1.2].forEach(y => g.add(box(W, 0.03, 0.18, mat('#a08868'), 0, y, -D / 2 + 0.15)));
+    slots.push({ x: 0, y: 1.22, w: W - 0.15, h: 0.25, mag: true }, { x: 0, y: 0.77, w: W - 0.15, h: 0.25, mag: true }, { x: 0, y: 0.32, w: W - 0.15, h: 0.25, mag: true });
+  } else if (type === 'coffee') {
+    g.add(box(W, 0.9, D, mat('#d9b48a'), 0, 0.45, 0));
+    g.add(box(0.5, 0.55, 0.45, mat('#3a2a24'), 0, 1.18, -0.05));
+    g.add(box(0.18, 0.1, 0.12, mat('#e0e0e0'), 0, 1.0, 0.2));
+    g.add(box(0.5, 0.08, 0.46, mat('#c0392b'), 0, 1.48, -0.05));
+    slots.push({ x: 0.3, y: 0.9, w: 0.2, h: 0.12, flat: true });
+  } else if (type === 'counter') {
+    g.add(box(W, 1.0, D, mat('#c08850'), 0, 0.5, 0));
+    g.add(box(W + 0.04, 0.06, D + 0.04, mat('#8a5a2a'), 0, 1.02, 0));
+    g.add(box(0.35, 0.25, 0.3, mat('#333'), -W / 4, 1.18, -0.05));
+    g.add(box(0.3, 0.18, 0.03, mat('#7fe08a', { emissive: '#3a8a3a', emissiveIntensity: 0.6 }), -W / 4, 1.38, -0.1));
+    g.add(box(0.5, 0.05, 0.35, mat('#efe6d6'), W / 4, 1.07, 0));
+  }
+  g.userData.slots = slots;
+  return g;
+}
+
+function fillSlotMeshes(g, f) {
+  const old = g.userData.prodGroup; if (old) { g.remove(old); old.traverse(o => { if (o.material && o.material.userData.tmp) o.material.dispose(); }); }
+  const pg = new THREE.Group(); g.userData.prodGroup = pg; g.add(pg);
+  const F = FIXTURES[f.type];
+  g.userData.slots.forEach((sl, i) => {
+    const pid = f.slots[i]; if (!pid) return;
+    const P = PROD[pid]; const fill = F.cap ? Math.min(1, (f.stock?.[i] || 0) / F.cap) : 0;
+    const cols = 3, rows = sl.flat ? 2 : 1;
+    const n = Math.ceil(fill * cols * rows);
+    const m = matCache(P.color);
+    for (let k = 0; k < n; k++) {
+      const c = k % cols, r = Math.floor(k / cols);
+      const bw = sl.w / cols - 0.02;
+      const o = sl.mag ? box(bw, sl.h, 0.03, m, sl.x - sl.w / 2 + bw / 2 + c * (bw + 0.02), sl.y + sl.h / 2, -F.d / 2 + 0.2)
+        : sl.flat ? box(bw, sl.h, 0.18, m, sl.x - sl.w / 2 + bw / 2 + c * (bw + 0.02), sl.y + sl.h / 2, -0.12 + r * 0.22)
+          : box(bw, sl.h, 0.25, m, sl.x - sl.w / 2 + bw / 2 + c * (bw + 0.02), sl.y + sl.h / 2, 0.05);
+      o.castShadow = false; pg.add(o);
+    }
+  });
+}
+
+function fixtureWorldPos(f) {
+  const cells = footprint(f);
+  const xs = cells.map(c => c[0]), zs = cells.map(c => c[1]);
+  return { x: (Math.min(...xs) + Math.max(...xs) + 1) / 2, z: (Math.min(...zs) + Math.max(...zs) + 1) / 2 };
+}
+const rotY = (rot) => [0, Math.PI / 2, Math.PI, -Math.PI / 2][rot];
+
+// ---------- 主類別 ----------
+export class World {
+  constructor(canvas) {
+    this.canvas = canvas;
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
+    this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+    this.renderer.shadowMap.enabled = true; this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.scene = new THREE.Scene();
+    this.camera = new THREE.PerspectiveCamera(38, 1, 0.1, 300);
+    this.controls = new OrbitControls(this.camera, canvas);
+    this.controls.enableDamping = true; this.controls.maxPolarAngle = 1.25; this.controls.minPolarAngle = 0.35;
+    this.controls.screenSpacePanning = false;
+    this.ray = new THREE.Raycaster(); this.mouse = new THREE.Vector2();
+    this.root = new THREE.Group(); this.scene.add(this.root);
+    this.hemi = new THREE.HemisphereLight('#fff6e8', '#8a7a68', 1.3); this.scene.add(this.hemi);
+    this.sun = new THREE.DirectionalLight('#fff3dc', 2.2); this.sun.castShadow = true; this.sun.shadow.mapSize.set(2048, 2048);
+    this.sun.shadow.bias = -0.0005; this.scene.add(this.sun); this.scene.add(this.sun.target);
+    this.mode = null; this.handlers = {}; this.tool = null; this.ghost = null;
+    this.clockFn = null; this.anim = null;
+    const ro = new ResizeObserver(() => this.resize()); ro.observe(canvas.parentElement);
+    this.resize();
+    this._bindPointer();
+    this.renderer.setAnimationLoop((t) => this._frame(t));
+  }
+  resize() {
+    const p = this.canvas.parentElement; const w = p.clientWidth, h = p.clientHeight;
+    this.renderer.setSize(w, h, false); this.camera.aspect = w / Math.max(1, h);
+    // 右邊有管理面板時，把畫面中心往左移，店面才不會被擋住
+    const shift = w > 900 ? Math.round((this.panelRight || 0) / 2 - (this.panelLeft || 0) / 2) : 0;
+    if (shift) this.camera.setViewOffset(w, h, shift, w > 900 ? 0 : 0, w, h); else this.camera.clearViewOffset();
+    this.camera.updateProjectionMatrix();
+  }
+  setPanels(left, right) { this.panelLeft = left; this.panelRight = right; this.resize(); }
+  clear() {
+    this.scene.remove(this.root); this.root.traverse(o => { if (o.geometry && o.geometry !== BOX) o.geometry.dispose(); });
+    this.root = new THREE.Group(); this.scene.add(this.root); this.ghost = null; this.agents = null; this.anim = null;
+  }
+  _setSun(cx, cz, span) {
+    this.sun.position.set(cx + span * 0.6, span * 1.4, cz + span * 0.9); this.sun.target.position.set(cx, 0, cz);
+    const c = this.sun.shadow.camera; c.left = -span; c.right = span; c.top = span; c.bottom = -span; c.near = 0.5; c.far = span * 4; c.updateProjectionMatrix();
+  }
+
+  // ===== 城市 =====
+  showCity(s, selId) {
+    this.clear(); this.mode = 'city'; this.state = s;
+    this.scene.background = new THREE.Color('#bfe3f2'); this.scene.fog = new THREE.Fog('#bfe3f2', 40, 90);
+    const SP = 3.2; const H = CITY_MAP.length, W = CITY_MAP[0].length;
+    const cx = (W - 1) * SP / 2, cz = (H - 1) * SP / 2;
+    this.root.add(box(W * SP + 6, 0.1, H * SP + 6, mat('#6a6e72'), cx, -0.05, cz));
+    // 斑馬線點綴
+    for (let x = 0; x < W - 1; x++) for (let z = 0; z < H; z++) this.root.add(box(0.08, 0.02, 0.9, mat('#e8e2c8'), x * SP + SP / 2, 0.01, z * SP));
+    this.lotMeshes = [];
+    s.lots.forEach(l => {
+      const D = DISTRICTS[l.district]; const x = l.x * SP, z = l.y * SP;
+      const g = new THREE.Group(); g.position.set(x, 0, z);
+      const tile = box(2.7, 0.14, 2.7, mat(D.color), 0, 0.07, 0); tile.userData.lotId = l.id; g.add(tile); this.lotMeshes.push(tile);
+      g.add(box(2.9, 0.06, 2.9, mat('#d8d2c4'), 0, 0.03, 0));
+      this._decorate(g, l.district, l);
+      const mine = s.stores.find(st => st.lotId === l.id); const riv = s.rival.stores.find(r => r.lotId === l.id);
+      if (mine || riv) {
+        const shop = new THREE.Group(); shop.position.set(0, 0.14, 0.75);
+        shop.add(box(1.5, 0.75, 0.9, mat('#fffaf0'), 0, 0.375, 0));
+        shop.add(box(1.55, 0.22, 0.95, mat(mine ? '#3f8f4a' : '#2f6db5'), 0, 0.8, 0));
+        shop.add(box(1.55, 0.06, 0.96, mat(mine ? '#f0731f' : '#9fd0ff'), 0, 0.66, 0));
+        shop.add(box(1.2, 0.4, 0.02, mat('#bfe8ff', { emissive: '#bfe8ff', emissiveIntensity: 0.3 }), 0, 0.3, 0.46));
+        const lab = textSprite(mine ? `${s.brand}` : '大鯨超商', { bg: mine ? '#3f8f4a' : '#2f6db5', fg: '#fff', size: 30, scale: 1.1 }); lab.position.set(0, 1.35, 0); shop.add(lab);
+        g.add(shop);
+      } else {
+        const post = box(0.06, 0.7, 0.06, mat('#8a6a4a'), 0.8, 0.45, 0.9); g.add(post);
+        const sign = box(0.55, 0.3, 0.04, mat('#fff3c0'), 0.8, 0.85, 0.9); g.add(sign);
+      }
+      if (l.id === selId) { const ring = new THREE.Mesh(new THREE.RingGeometry(1.55, 1.75, 40), new THREE.MeshBasicMaterial({ color: '#ff8a1a', side: THREE.DoubleSide })); ring.rotation.x = -Math.PI / 2; ring.position.y = 0.2; g.add(ring); this.selRing = ring; }
+      this.root.add(g);
+    });
+    this._setSun(cx, cz, 18);
+    this.controls.target.set(cx, 0, cz); this.camera.position.set(cx + 4, 20, cz + 19); this.controls.minDistance = 8; this.controls.maxDistance = 45;
+    this.controls.update();
+  }
+  _decorate(g, k, l) {
+    const r = (a, b) => a + ((l.x * 7 + l.y * 13) % 10) / 10 * (b - a);
+    if (k === 'school') {
+      g.add(box(2.2, 0.9, 0.8, mat('#f2e2c0'), 0, 0.6, -0.8)); g.add(box(2.25, 0.08, 0.85, mat('#c0603a'), 0, 1.07, -0.8));
+      g.add(box(0.04, 1.4, 0.04, mat('#aaa'), -1.1, 0.8, -0.2)); g.add(box(0.35, 0.22, 0.02, mat('#e8463a'), -0.92, 1.4, -0.2));
+      for (let i = 0; i < 5; i++) g.add(box(0.28, 0.25, 0.02, mat('#9fd6f5'), -0.85 + i * 0.42, 0.65, -0.39));
+    } else if (k === 'site') {
+      g.add(box(1.6, 0.06, 1.0, mat('#a8864a'), -0.2, 0.15, -0.6));
+      g.add(box(0.12, 2.6, 0.12, mat('#f2c12e'), 0.9, 1.4, -0.9)); g.add(box(2.2, 0.1, 0.1, mat('#f2c12e'), 0.2, 2.65, -0.9));
+      g.add(box(0.03, 0.9, 0.03, mat('#555'), -0.6, 2.2, -0.9)); g.add(box(0.3, 0.2, 0.3, mat('#777'), -0.6, 1.7, -0.9));
+      g.add(box(1.0, r(0.6, 1.2), 0.8, mat('#c8c0b0', { wireframe: true }), -0.5, 0.6, -0.6));
+      g.add(box(0.5, 0.3, 0.4, mat('#e8a33a'), 0.2, 0.3, 0.1));
+    } else if (k === 'office') {
+      const h1 = r(2.4, 4.2), h2 = r(1.8, 3.2);
+      g.add(box(1.0, h1, 0.9, mat('#8aa0c0', { metalness: 0.3, roughness: 0.3 }), -0.6, h1 / 2, -0.7));
+      g.add(box(0.9, h2, 0.8, mat('#a8b8cf', { metalness: 0.3, roughness: 0.3 }), 0.6, h2 / 2, -0.75));
+    } else if (k === 'luxury') {
+      g.add(box(1.4, 0.7, 0.9, mat('#fbf4ea'), -0.3, 0.5, -0.7));
+      const roof = new THREE.Mesh(new THREE.ConeGeometry(1.0, 0.5, 4), mat('#8a4a3a')); roof.position.set(-0.3, 1.1, -0.7); roof.rotation.y = Math.PI / 4; roof.castShadow = true; g.add(roof);
+      [[0.9, -0.9], [1.0, -0.2]].forEach(([x, z]) => { g.add(box(0.08, 0.4, 0.08, mat('#6a4a2a'), x, 0.35, z)); const t = new THREE.Mesh(new THREE.SphereGeometry(0.3, 10, 8), mat('#4f9a4a')); t.position.set(x, 0.75, z); t.castShadow = true; g.add(t); });
+    } else if (k === 'housing') {
+      const h = r(1.2, 2.2);
+      g.add(box(2.0, h, 0.9, mat('#e8d8c0'), 0, h / 2, -0.75));
+      for (let i = 0; i < 4; i++) for (let j = 0; j < Math.floor(h / 0.45); j++) g.add(box(0.3, 0.2, 0.02, mat('#9fd6f5'), -0.7 + i * 0.47, 0.35 + j * 0.45, -0.29));
+    } else if (k === 'suburb') {
+      g.add(box(2.7, 0.02, 0.5, mat('#555'), 0, 0.15, -0.9));
+      [[-1, -0.3], [1, -0.4], [-0.2, -0.45]].forEach(([x, z]) => { const t = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.8, 8), mat('#3f7a3a')); t.position.set(x, 0.55, z); t.castShadow = true; g.add(t); });
+      g.add(box(0.5, 0.25, 0.25, mat('#d05a3a'), 0.4, 0.28, -0.9));
+    } else if (k === 'station') {
+      g.add(box(2.4, 1.0, 0.8, mat('#d8c8b0'), 0, 0.6, -0.8)); g.add(box(2.5, 0.12, 0.9, mat('#5a6a7a'), 0, 1.15, -0.8));
+      for (let i = 0; i < 4; i++) { const lan = new THREE.Mesh(new THREE.SphereGeometry(0.1, 8, 8), mat('#ff5a3a', { emissive: '#ff5a3a', emissiveIntensity: 0.8 })); lan.position.set(-0.9 + i * 0.6, 1.35, -0.35); g.add(lan); }
+    }
+  }
+
+  // ===== 店內 =====
+  showStore(s, st) {
+    this.clear(); this.mode = 'store'; this.state = s; this.store = st;
+    this.scene.background = new THREE.Color('#f3e3c4'); this.scene.fog = null;
+    const W = st.w, D = st.d;
+    // 地板
+    const floorTex = canvasTex(W * 32, D * 32, (g) => { for (let x = 0; x < W; x++) for (let z = 0; z < D; z++) { g.fillStyle = (x + z) % 2 ? '#efe7d8' : '#f9f4ea'; g.fillRect(x * 32, z * 32, 32, 32); } g.strokeStyle = 'rgba(0,0,0,.05)'; for (let x = 0; x <= W; x++) { g.beginPath(); g.moveTo(x * 32, 0); g.lineTo(x * 32, D * 32); g.stroke(); } });
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(W, D), new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.6 }));
+    floor.rotation.x = -Math.PI / 2; floor.position.set(W / 2, 0, D / 2); floor.receiveShadow = true; this.root.add(floor); this.floor = floor;
+    // 外面人行道
+    this.root.add(box(W + 6, 0.05, 4, mat('#c9bfae'), W / 2, -0.03, D + 2));
+    this.root.add(box(W + 6, 0.05, 3, mat('#6a6e72'), W / 2, -0.05, D + 5.5));
+    // 牆
+    const wallM = mat('#fbf6ec'); const trim = mat('#3f8f4a'); const orange = mat('#f0731f');
+    this.root.add(box(W + 0.3, 2.8, 0.15, wallM, W / 2, 1.4, -0.075));
+    this.root.add(box(0.15, 2.8, D, wallM, -0.075, 1.4, D / 2), box(0.15, 2.8, D, wallM, W + 0.075, 1.4, D / 2));
+    this.root.add(box(W + 0.3, 0.12, 0.17, trim, W / 2, 0.06, -0.06));
+    this.root.add(box(0.17, 0.12, D, trim, -0.06, 0.06, D / 2), box(0.17, 0.12, D, trim, W + 0.06, 0.06, D / 2));
+    // 前面：矮牆 + 玻璃，留門
+    const glass = new THREE.MeshStandardMaterial({ color: '#cdeeff', transparent: true, opacity: 0.18, roughness: 0.05 });
+    for (let x = 0; x < W; x++) {
+      if (x === st.door || x === st.door + 1) continue;
+      this.root.add(box(1, 0.4, 0.12, mat('#e8e0d0'), x + 0.5, 0.2, D + 0.06));
+      const gl = box(1, 1.6, 0.04, glass, x + 0.5, 1.2, D + 0.06); gl.castShadow = false; this.root.add(gl);
+    }
+    this.root.add(box(0.1, 2.2, 0.16, mat('#888'), st.door, 1.1, D + 0.06), box(0.1, 2.2, 0.16, mat('#888'), st.door + 2, 1.1, D + 0.06));
+    // 招牌（掛在前面上方）
+    const signTex = canvasTex(1024, 128, (g, w, h) => { g.fillStyle = '#fffaf0'; g.fillRect(0, 0, w, h); g.fillStyle = '#3f8f4a'; g.fillRect(0, 0, w, 24); g.fillStyle = '#f0731f'; g.fillRect(0, h - 22, w, 22); g.font = 'bold 66px "Microsoft JhengHei","PingFang TC","Noto Sans TC",sans-serif'; g.fillStyle = '#e8641a'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(s.brand + '　24H', w / 2, h / 2 + 2); });
+    const sign = new THREE.Mesh(new THREE.PlaneGeometry(Math.min(W - 0.4, 7), Math.min(W - 0.4, 7) / 8), new THREE.MeshStandardMaterial({ map: signTex }));
+    sign.position.set(W / 2, 2.4, 0.02); this.root.add(sign);
+    // 門口地墊與入口標示
+    const mat2 = box(2, 0.02, 0.8, mat('#b8463a'), st.door + 1, 0.01, D - 0.4); mat2.castShadow = false; this.root.add(mat2);
+    // 動線熱度圖層
+    this.heat = new THREE.Group(); this.root.add(this.heat);
+    // 設備
+    this.fixGroups = new Map();
+    this.fixLayer = new THREE.Group(); this.root.add(this.fixLayer);
+    this.renderFixtures();
+    // 店員
+    this.staffLayer = new THREE.Group(); this.root.add(this.staffLayer);
+    this.agentLayer = new THREE.Group(); this.root.add(this.agentLayer);
+    this._setSun(W / 2, D / 2, Math.max(W, D) + 2);
+    this.controls.target.set(W / 2, 0, D / 2 + 0.5);
+    const m = Math.max(W, D);
+    this.camera.position.set(W / 2 + m * 0.4, m * 1.25, D / 2 + 0.5 + m * 1.2);
+    this.controls.minDistance = 5; this.controls.maxDistance = 30; this.controls.update();
+  }
+  renderFixtures(bad = []) {
+    const st = this.store; this.fixLayer.clear(); this.fixGroups.clear();
+    const badSet = new Set(bad);
+    st.fixtures.forEach(f => {
+      const g = fixtureModel(f.type, f); const p = fixtureWorldPos(f);
+      g.position.set(p.x, 0, p.z); g.rotation.y = rotY(f.rot);
+      g.traverse(o => { o.userData.fid = f.id; });
+      fillSlotMeshes(g, f); g.traverse(o => { o.userData.fid = f.id; });
+      if (badSet.has(f.id)) { const warn = textSprite('⚠ 走不到／要貼櫃台', { bg: '#c0392b', fg: '#fff', size: 26, scale: 0.9 }); warn.position.set(0, FIXTURES[f.type].h + 0.5, 0); g.add(warn); }
+      if (this.selected === f.id) { const ring = box(FIXTURES[f.type].w + 0.2, 0.03, FIXTURES[f.type].d + 0.2, new THREE.MeshBasicMaterial({ color: '#ff8a1a' }), 0, 0.02, 0); g.add(ring); }
+      this.fixLayer.add(g); this.fixGroups.set(f.id, g);
+    });
+  }
+  updateStock(stockMap) {
+    this.store.fixtures.forEach(f => {
+      const g = this.fixGroups.get(f.id); if (!g) return;
+      const tmp = { ...f, stock: stockMap ? (stockMap[f.id] || f.stock) : f.stock };
+      fillSlotMeshes(g, tmp);
+    });
+  }
+  showStaff(list) { // list: [{name, look, at:[x,z], face}]
+    this.staffLayer.clear();
+    list.forEach(p => {
+      const m = makePerson({ shirt: '#3f8f4a', apron: true, ...p.look }); m.position.set(p.at[0], 0, p.at[1]); m.rotation.y = p.face || 0;
+      const lab = textSprite(p.name, { size: 26, scale: 0.75 }); lab.position.set(0, 1.35, 0); m.add(lab);
+      this.staffLayer.add(m);
+    });
+  }
+  // 依目前排班擺出店員：收銀的站櫃台後面，其他人在貨架旁補貨
+  placeStaff(team) {
+    const st = this.store; const counters = st.fixtures.filter(f => FIXTURES[f.type].isCounter);
+    const list = [];
+    team.forEach((p, i) => {
+      if (i < counters.length) {
+        const c = counters[i]; const pos = fixtureWorldPos(c); const [dx, dz] = [[0, 1], [1, 0], [0, -1], [-1, 0]][c.rot];
+        list.push({ ...p, at: [pos.x - dx * 0.85, pos.z - dz * 0.85], face: rotY(c.rot) });
+      } else {
+        const others = st.fixtures.filter(f => !FIXTURES[f.type].isCounter); const f = others[(i * 3) % Math.max(1, others.length)];
+        if (!f) return; const a = accessCells(f)[0]; list.push({ ...p, at: [a[0] + 0.5, a[1] + 0.5], face: rotY((f.rot + 2) % 4) });
+      }
+    });
+    this.showStaff(list);
+  }
+  showHeat(counts) {
+    this.heat.clear(); if (!counts) return;
+    const max = Math.max(1, ...Object.values(counts));
+    for (const [k, v] of Object.entries(counts)) {
+      const [x, z] = k.split(',').map(Number); const a = v / max;
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(0.96, 0.96), new THREE.MeshBasicMaterial({ color: new THREE.Color().setHSL(0.15 - a * 0.15, 0.95, 0.5), transparent: true, opacity: 0.15 + a * 0.55, depthWrite: false }));
+      m.rotation.x = -Math.PI / 2; m.position.set(x + 0.5, 0.015, z + 0.5); this.heat.add(m);
+    }
+  }
+
+  // ===== 擺設模式 =====
+  setTool(tool) { // null | {kind:'place', type, rot} | {kind:'move', fid, type, rot} | {kind:'select'}
+    this.tool = tool;
+    if (this.ghost) { this.root.remove(this.ghost); this.ghost = null; }
+    if (tool && (tool.kind === 'place' || tool.kind === 'move')) {
+      const g = fixtureModel(tool.type, {}); g.traverse(o => { if (o.material) { o.material = o.material.clone(); o.material.transparent = true; o.material.opacity = 0.55; } });
+      g.visible = false; this.ghost = g; this.root.add(g);
+    }
+  }
+  _cellAt(ev) {
+    const r = this.canvas.getBoundingClientRect();
+    this.mouse.set((ev.clientX - r.left) / r.width * 2 - 1, -(ev.clientY - r.top) / r.height * 2 + 1);
+    this.ray.setFromCamera(this.mouse, this.camera);
+    const pt = new THREE.Vector3();
+    if (!this.ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), pt)) return null;
+    return { x: Math.floor(pt.x), z: Math.floor(pt.z), px: pt.x, pz: pt.z };
+  }
+  _bindPointer() {
+    let down = null;
+    this.canvas.addEventListener('pointerdown', (e) => { down = [e.clientX, e.clientY]; });
+    this.canvas.addEventListener('pointermove', (e) => {
+      if (this.mode !== 'store' || !this.ghost || !this.tool) return;
+      const c = this._cellAt(e); if (!c) return;
+      const F = FIXTURES[this.tool.type]; const odd = this.tool.rot % 2;
+      const fw = odd ? F.d : F.w, fd = odd ? F.w : F.d;
+      const x = Math.round(c.px - fw / 2), z = Math.round(c.pz - fd / 2);
+      this.tool.x = x; this.tool.z = z;
+      const f = { type: this.tool.type, x, z, rot: this.tool.rot }; const p = fixtureWorldPos(f);
+      this.ghost.position.set(p.x, 0.02, p.z); this.ghost.rotation.y = rotY(this.tool.rot); this.ghost.visible = true;
+      const err = this.handlers.validate ? this.handlers.validate(this.tool) : null;
+      this.ghost.traverse(o => { if (o.material && o.material.color) o.material.emissive?.set(err ? '#aa0000' : '#00aa33'); });
+      this.ghostErr = err;
+    });
+    this.canvas.addEventListener('pointerup', (e) => {
+      if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 6) return; down = null;
+      const r = this.canvas.getBoundingClientRect();
+      this.mouse.set((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1);
+      this.ray.setFromCamera(this.mouse, this.camera);
+      if (this.mode === 'city') {
+        const hit = this.ray.intersectObjects(this.lotMeshes || [], false)[0];
+        const anyHit = hit || this.ray.intersectObjects(this.root.children, true).find(h => { let o = h.object; while (o && o.parent !== this.root) o = o.parent; return o; });
+        let lotId = hit?.object.userData.lotId;
+        if (!lotId && anyHit) { const SP = 3.2; const p = anyHit.point; const lx = Math.round(p.x / SP), ly = Math.round(p.z / SP); lotId = `${lx}-${ly}`; }
+        if (lotId && this.handlers.lot) this.handlers.lot(lotId);
+        return;
+      }
+      if (this.mode !== 'store') return;
+      if (this.tool && (this.tool.kind === 'place' || this.tool.kind === 'move')) { if (this.tool.x != null && this.handlers.place) this.handlers.place(this.tool); return; }
+      const hits = this.ray.intersectObjects(this.fixLayer.children, true);
+      const fid = hits[0]?.object.userData.fid;
+      if (this.handlers.pickFixture) this.handlers.pickFixture(fid || null);
+    });
+  }
+
+  // ===== 營業動畫 =====
+  play(replay, { speed = () => 1, onTick, onShift, onDone }) {
+    const st = this.store; const custs = replay.customers;
+    this.agentLayer.clear();
+    const look = (c) => { const T = CUSTOMER_TYPES[c.type]; return { shirt: T.color, hair: ['#2b1d14', '#1a1a1a', '#6b3f22', '#b9813a', '#9a9a9a'][Math.floor(c.t0 * 7) % 5], skin: ['#f6d3b0', '#efc39b', '#e2ae84'][Math.floor(c.t0 * 13) % 3], female: Math.floor(c.t0 * 3) % 2 === 0 }; };
+    const counters = st.fixtures.filter(f => FIXTURES[f.type].isCounter);
+    const qDir = counters.map(c => [[0, 1], [1, 0], [0, -1], [-1, 0]][c.rot]);
+    let t = 0, last = performance.now(), shift = -1, snapI = 0;
+    const active = new Map();
+    const lerpPath = (path, tt) => {
+      if (tt <= path[0][0]) return [path[0][1], path[0][2]];
+      for (let i = 1; i < path.length; i++) if (path[i][0] >= tt) {
+        const a = path[i - 1], b = path[i]; const k = (tt - a[0]) / Math.max(1e-6, b[0] - a[0]);
+        return [a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
+      }
+      const l = path[path.length - 1]; return [l[1], l[2]];
+    };
+    const at = (x, z) => [x + (Number.isInteger(x) ? 0.5 : 0), z + (Number.isInteger(z) ? 0.5 : 0)];
+    this.anim = (now) => {
+      const dt = Math.min(0.1, (now - last) / 1000); last = now;
+      const sp = speed(); if (sp === 'skip') t = 1440; else t += dt * 25 * sp;
+      const sh = t < 480 ? 0 : t < 960 ? 1 : 2;
+      if (sh !== shift) { shift = sh; this.placeStaff(replay.sched[sh]); onShift && onShift(sh); }
+      while (snapI < replay.snapshots.length - 1 && replay.snapshots[snapI + 1].t <= t) { snapI++; this.updateStock(replay.snapshots[snapI].stock); }
+      // 排隊中的人：同一台收銀機依到達先後排
+      const waiting = {};
+      for (const c of custs) {
+        if (c.t0 > t) break;
+        if (c.t1 != null && c.t1 < t) { if (active.has(c)) { this.agentLayer.remove(active.get(c)); active.delete(c); } continue; }
+        if (!active.has(c)) {
+          const m = makePerson(look(c)); m.position.set(c.path[0][1] + 0.5, 0, c.path[0][2] + 0.5);
+          active.set(c, m); this.agentLayer.add(m);
+        }
+        if (c.arrive != null && t >= c.arrive && t < c.end) (waiting[c.register] ||= []).push(c);
+      }
+      for (const [c, m] of active) {
+        let x, z, moving = true;
+        if (c.arrive == null || t < c.arrive) [x, z] = lerpPath(c.path, t);
+        else if (t < c.end) {
+          const q = waiting[c.register] || []; const rank = q.indexOf(c); const ac = replay.counterAcc[c.register] || replay.counterAcc[0];
+          const d = qDir[c.register] || [0, 1];
+          [x, z] = [ac[0] + 0.5 + d[0] * rank * 0.75, ac[1] + 0.5 + d[1] * rank * 0.75]; moving = false;
+        } else [x, z] = lerpPath(c.leave, t);
+        [x, z] = at(x, z);
+        const px = m.position.x, pz = m.position.z;
+        m.position.set(x, 0, z);
+        const vx = x - px, vz = z - pz;
+        if (Math.abs(vx) + Math.abs(vz) > 0.001) m.rotation.y = Math.atan2(vx, vz);
+        else if (!moving) { const d = qDir[c.register] || [0, 1]; m.rotation.y = Math.atan2(-d[0], -d[1]); }
+        const sw = moving && (Math.abs(vx) + Math.abs(vz) > 0.001) ? Math.sin(t * 9) * 0.06 : 0;
+        m.userData.l1.position.z = sw; m.userData.l2.position.z = -sw;
+        // 表情
+        const e = c.emotes.filter(em => em[0] <= t && t - em[0] < 2.2).pop();
+        if (e && m.userData.emo !== e[1]) { if (m.userData.emoS) m.remove(m.userData.emoS); const s = emojiSprite(e[1]); s.position.y = 1.45; m.add(s); m.userData.emoS = s; m.userData.emo = e[1]; }
+        else if (!e && m.userData.emoS) { m.remove(m.userData.emoS); m.userData.emoS = null; m.userData.emo = null; }
+      }
+      onTick && onTick(t);
+      if (t >= 1440) {
+        for (const m of active.values()) this.agentLayer.remove(m);
+        this.anim = null; this.updateStock(null); onDone && onDone();
+      }
+    };
+  }
+  _frame(now) {
+    if (this.anim) this.anim(now);
+    this.controls.update();
+    this.renderer.render(this.scene, this.camera);
+  }
+}
+
+export function heatFromReplay(replay, depth = 99) {
+  const counts = {};
+  replay.customers.forEach(c => { [...c.path, ...(c.leave || [])].forEach(p => { if (Number.isInteger(p[1]) && Number.isInteger(p[2]) && p[2] < depth && p[1] >= 0) { const k = p[1] + ',' + p[2]; counts[k] = (counts[k] || 0) + 1; } }); });
+  return counts;
+}
+export { entryCells };
