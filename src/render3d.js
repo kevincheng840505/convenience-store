@@ -168,12 +168,37 @@ export class World {
   resize() {
     const p = this.canvas.parentElement; const w = p.clientWidth, h = p.clientHeight;
     this.renderer.setSize(w, h, false); this.camera.aspect = w / Math.max(1, h);
-    // 右邊有管理面板時，把畫面中心往左移，店面才不會被擋住
-    const shift = w > 900 ? Math.round((this.panelRight || 0) / 2 - (this.panelLeft || 0) / 2) : 0;
-    if (shift) this.camera.setViewOffset(w, h, shift, w > 900 ? 0 : 0, w, h); else this.camera.clearViewOffset();
+    // 面板蓋住的地方（左、右、上、下）不算可視區：把畫面中心移到沒被擋住的區域
+    const I = this.insets || { l: 0, r: 0, t: 0, b: 0 };
+    const sx = Math.round((I.r - I.l) / 2), sy = Math.round((I.b - I.t) / 2);
+    if (sx || sy) this.camera.setViewOffset(w, h, sx, sy, w, h); else this.camera.clearViewOffset();
     this.camera.updateProjectionMatrix();
+    const key = `${w}x${h}`;
+    if (this._size && this._size !== key && this.camBase) this._frame3d();
+    this._size = key;
   }
-  setPanels(left, right) { this.panelLeft = left; this.panelRight = right; this.resize(); }
+  // 把鏡頭平移到某一點（手機上選地塊時，讓那塊地留在抽屜上方看得到的地方）
+  focus(x, z) {
+    const d = new THREE.Vector3(x, 0, z).sub(this.controls.target);
+    this.controls.target.add(d); this.camera.position.add(d); this.controls.update();
+  }
+  setInsets(i) { this.insets = i; this.resize(); }
+  setPanels(left, right) { this.setInsets({ l: left, r: right, t: 0, b: 0 }); }
+  // 依可視區的大小調整鏡頭距離：手機直向時畫面窄，要拉遠才看得到整間店
+  _fitScale() {
+    const p = this.canvas.parentElement; const w = p.clientWidth, h = Math.max(1, p.clientHeight);
+    const I = this.insets || { l: 0, r: 0, t: 0, b: 0 };
+    const vw = Math.max(80, w - I.l - I.r), vh = Math.max(80, h - I.t - I.b);
+    return Math.min(2.6, Math.max(1, h / vh, (h * 1.05) / vw));
+  }
+  _frame3d() {
+    const { target, offset, minD, maxD } = this.camBase; const k = this._fitScale();
+    this.controls.target.copy(target); this.camera.position.copy(target).addScaledVector(offset, k);
+    this.controls.minDistance = minD; this.controls.maxDistance = maxD * k; this.controls.update();
+  }
+  _setCam(target, pos, minD, maxD) {
+    this.camBase = { target: target.clone(), offset: pos.clone().sub(target), minD, maxD }; this._frame3d();
+  }
   clear() {
     this.scene.remove(this.root); this.root.traverse(o => { if (o.geometry && o.geometry !== BOX) o.geometry.dispose(); });
     this.root = new THREE.Group(); this.scene.add(this.root); this.ghost = null; this.agents = null; this.anim = null;
@@ -185,6 +210,8 @@ export class World {
 
   // ===== 城市 =====
   showCity(s, selId) {
+    // 只是換選取的地塊時，鏡頭留在原地，不要每點一下就跳回去
+    const keepCam = this.mode === 'city' ? { t: this.controls.target.clone(), p: this.camera.position.clone() } : null;
     this.clear(); this.mode = 'city'; this.state = s;
     this.scene.background = new THREE.Color('#bfe3f2'); this.scene.fog = new THREE.Fog('#bfe3f2', 40, 90);
     const SP = 3.2; const H = CITY_MAP.length, W = CITY_MAP[0].length;
@@ -216,8 +243,8 @@ export class World {
       this.root.add(g);
     });
     this._setSun(cx, cz, 18);
-    this.controls.target.set(cx, 0, cz); this.camera.position.set(cx + 4, 20, cz + 19); this.controls.minDistance = 8; this.controls.maxDistance = 45;
-    this.controls.update();
+    if (keepCam) { this.controls.target.copy(keepCam.t); this.camera.position.copy(keepCam.p); this.controls.update(); }
+    else this._setCam(new THREE.Vector3(cx, 0, cz), new THREE.Vector3(cx + 4, 20, cz + 19), 8, 45);
   }
   _decorate(g, k, l) {
     const r = (a, b) => a + ((l.x * 7 + l.y * 13) % 10) / 10 * (b - a);
@@ -295,10 +322,8 @@ export class World {
     this.staffLayer = new THREE.Group(); this.root.add(this.staffLayer);
     this.agentLayer = new THREE.Group(); this.root.add(this.agentLayer);
     this._setSun(W / 2, D / 2, Math.max(W, D) + 2);
-    this.controls.target.set(W / 2, 0, D / 2 + 0.5);
     const m = Math.max(W, D);
-    this.camera.position.set(W / 2 + m * 0.4, m * 1.25, D / 2 + 0.5 + m * 1.2);
-    this.controls.minDistance = 5; this.controls.maxDistance = 30; this.controls.update();
+    this._setCam(new THREE.Vector3(W / 2, 0, D / 2 + 0.5), new THREE.Vector3(W / 2 + m * 0.4, m * 1.25, D / 2 + 0.5 + m * 1.2), 5, 30);
   }
   renderFixtures(bad = []) {
     const st = this.store; this.fixLayer.clear(); this.fixGroups.clear();
@@ -359,7 +384,7 @@ export class World {
     if (this.ghost) { this.root.remove(this.ghost); this.ghost = null; }
     if (tool && (tool.kind === 'place' || tool.kind === 'move')) {
       const g = fixtureModel(tool.type, {}); g.traverse(o => { if (o.material) { o.material = o.material.clone(); o.material.transparent = true; o.material.opacity = 0.55; } });
-      g.visible = false; this.ghost = g; this.root.add(g);
+      g.visible = false; this.ghost = g; this.root.add(g); this._showGhost();
     }
   }
   _cellAt(ev) {
@@ -370,22 +395,26 @@ export class World {
     if (!this.ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), pt)) return null;
     return { x: Math.floor(pt.x), z: Math.floor(pt.z), px: pt.x, pz: pt.z };
   }
+  _moveGhost(e) {
+    if (this.mode !== 'store' || !this.ghost || !this.tool) return false;
+    const c = this._cellAt(e); if (!c) return false;
+    const F = FIXTURES[this.tool.type]; const odd = this.tool.rot % 2;
+    const fw = odd ? F.d : F.w, fd = odd ? F.w : F.d;
+    const x = Math.round(c.px - fw / 2), z = Math.round(c.pz - fd / 2);
+    this.tool.x = x; this.tool.z = z; this._showGhost(); return true;
+  }
+  _showGhost() {
+    const t = this.tool; if (!this.ghost || !t || t.x == null) return;
+    const p = fixtureWorldPos({ type: t.type, x: t.x, z: t.z, rot: t.rot });
+    this.ghost.position.set(p.x, 0.02, p.z); this.ghost.rotation.y = rotY(t.rot); this.ghost.visible = true;
+    const err = this.handlers.validate ? this.handlers.validate(t) : null;
+    this.ghost.traverse(o => { if (o.material && o.material.color) o.material.emissive?.set(err ? '#aa0000' : '#00aa33'); });
+    this.ghostErr = err;
+  }
   _bindPointer() {
     let down = null;
     this.canvas.addEventListener('pointerdown', (e) => { down = [e.clientX, e.clientY]; });
-    this.canvas.addEventListener('pointermove', (e) => {
-      if (this.mode !== 'store' || !this.ghost || !this.tool) return;
-      const c = this._cellAt(e); if (!c) return;
-      const F = FIXTURES[this.tool.type]; const odd = this.tool.rot % 2;
-      const fw = odd ? F.d : F.w, fd = odd ? F.w : F.d;
-      const x = Math.round(c.px - fw / 2), z = Math.round(c.pz - fd / 2);
-      this.tool.x = x; this.tool.z = z;
-      const f = { type: this.tool.type, x, z, rot: this.tool.rot }; const p = fixtureWorldPos(f);
-      this.ghost.position.set(p.x, 0.02, p.z); this.ghost.rotation.y = rotY(this.tool.rot); this.ghost.visible = true;
-      const err = this.handlers.validate ? this.handlers.validate(this.tool) : null;
-      this.ghost.traverse(o => { if (o.material && o.material.color) o.material.emissive?.set(err ? '#aa0000' : '#00aa33'); });
-      this.ghostErr = err;
-    });
+    this.canvas.addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse') this._moveGhost(e); });
     this.canvas.addEventListener('pointerup', (e) => {
       if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 6) return; down = null;
       const r = this.canvas.getBoundingClientRect();
@@ -400,7 +429,12 @@ export class World {
         return;
       }
       if (this.mode !== 'store') return;
-      if (this.tool && (this.tool.kind === 'place' || this.tool.kind === 'move')) { if (this.tool.x != null && this.handlers.place) this.handlers.place(this.tool); return; }
+      if (this.tool && (this.tool.kind === 'place' || this.tool.kind === 'move')) {
+        if (!this._moveGhost(e)) return;
+        // 觸控沒有「滑過去預覽」：第一下先把預覽放到手指的位置，再按「放這裡」確認
+        if (e.pointerType !== 'mouse') { if (this.handlers.preview) this.handlers.preview(this.tool, this.ghostErr); return; }
+        if (this.handlers.place) this.handlers.place(this.tool); return;
+      }
       const hits = this.ray.intersectObjects(this.fixLayer.children, true);
       const fid = hits[0]?.object.userData.fid;
       if (this.handlers.pickFixture) this.handlers.pickFixture(fid || null);
