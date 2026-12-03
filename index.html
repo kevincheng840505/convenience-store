@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>巷口便利王 3D</title>
+<link rel="stylesheet" href="src/style.css">
+<script type="importmap">{ "imports": { "three": "./vendor/three.module.min.js" } }</script>
+</head>
+<body>
+<header id="hdr"><div class="logo">巷口便利王 <small>3D</small></div></header>
+<div id="stage">
+  <canvas id="view"></canvas>
+  <div id="loading">載入 3D 場景中…</div>
+  <aside id="tools" class="float hidden"></aside>
+  <aside id="side" class="float"></aside>
+  <div id="bottom" class="float"></div>
+</div>
+<div id="modal"></div>
+<script type="module" src="src/main.js"></script>
+</body>
+</html>
