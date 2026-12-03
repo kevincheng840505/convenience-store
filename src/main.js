@@ -149,7 +149,8 @@ function renderTools() {
   if (ui.view !== 'store' || ui.running) { el.classList.add('hidden'); return; }
   el.classList.remove('hidden');
   const st = store(); const chk = G.checkLayout(st);
-  const touchTool = ui.tool && TOUCH;
+  // 依最後一次在 3D 畫面上用的是手指／觸控筆還是滑鼠決定（觸控筆電兩種都有）
+  const touchTool = ui.tool && (W3.lastPointer ? W3.lastPointer !== 'mouse' : TOUCH);
   el.innerHTML = `<h4>🛠️ 店面擺設</h4>
     <div class="fxlist"><button class="fx ${!ui.tool ? 'on' : ''}" data-tool="">👆 選取</button>
     ${Object.entries(FIXTURES).map(([k, F]) => `<button class="fx ${ui.tool?.kind === 'place' && ui.tool.type === k ? 'on' : ''}" data-tool="${k}" title="${F.w}×${F.d} 格，${F.slots} 個陳列位">${F.name}<small>${G.fmt(F.cost / 1000)}k</small></button>`).join('')}</div>
@@ -161,7 +162,7 @@ function renderTools() {
     ${chk.ok ? '<div class="ok">✔ 配置沒問題，可以營業</div>' : chk.problems.map(p => `<div class="warn">⚠ ${esc(p)}</div>`).join('')}
     <div class="hint" style="margin-top:6px">店面 ${st.w}×${st.d} 格・門在前方</div>`;
   el.querySelectorAll('[data-tool]').forEach(b => b.onclick = () => { const k = b.dataset.tool; setTool(k ? { kind: 'place', type: k, rot: 0 } : null); if (k && ui.mobile) ui.sheet = false; refresh(); });
-  if ($('#rot')) $('#rot').onclick = () => { ui.tool.rot = (ui.tool.rot + 1) % 4; W3.setTool(ui.tool); if (TOUCH) renderTools(); };
+  if ($('#rot')) $('#rot').onclick = () => { ui.tool.rot = (ui.tool.rot + 1) % 4; W3.setTool(ui.tool); renderTools(); };
   if ($('#cancelTool')) $('#cancelTool').onclick = () => { setTool(null); refresh(); };
   if ($('#placeHere')) $('#placeHere').onclick = () => { W3.handlers.place(ui.tool); renderTools(); };
   $('#tpl').onclick = async () => {
