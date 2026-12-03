@@ -104,3 +104,74 @@ table.grid tr.off td { color: #b9a68a; }
 .diffs { display: flex; gap: 8px; justify-content: center; margin: 10px 0; flex-wrap: wrap; }
 .toast { position: fixed; left: 50%; top: 64px; transform: translateX(-50%); background: #2b2118; color: #ffe8b0; padding: 8px 16px; border-radius: 8px; z-index: 60; transition: opacity .3s; box-shadow: 0 4px 12px rgba(0,0,0,.3); }
 @media (prefers-reduced-motion: reduce) { .toast { transition: none; } }
+
+/* ===== 面板收合鈕（只有手機會出現） ===== */
+header > * { flex-shrink: 0; }
+#side .tabs .grip, #side .tabs .tabname { display: none; }
+#side .tabs.citybar { display: none; }
+#tools .toolbar { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin-top: 6px; }
+
+/* ===== 手機 ===== */
+body.mobile { height: 100dvh; }
+body.mobile header { height: auto; min-height: 38px; flex-wrap: wrap; gap: 4px 6px; padding: 4px 6px; border-bottom-width: 3px; }
+body.mobile header .logo { font-size: 15px; letter-spacing: 0; }
+body.mobile header .logo small { display: none; }
+body.mobile header .stat { font-size: 12px; padding: 1px 6px; }
+body.mobile header .stat b { font-size: 13px; }
+body.mobile header button, body.mobile header select { padding: 2px 7px; font-size: 12px; }
+body.mobile button { touch-action: manipulation; }
+body.mobile .float { border-width: 2px; border-radius: 10px; }
+
+body.mobile #side .tabs { align-items: center; padding: 4px 4px 0; gap: 2px; }
+body.mobile #side .tabs button { padding: 5px 8px; font-size: 13px; }
+body.mobile #side .tabs .grip { display: inline-block; margin-left: auto; margin-bottom: 3px; border-radius: 7px; border-bottom: 2px solid #7a5426; padding: 3px 9px; }
+body.mobile #side .tabs.citybar { display: flex; }
+body.mobile #side .tabs .tabname { display: inline; font-weight: bold; color: #7a3d0a; padding: 0 6px 3px; }
+body.mobile #side .body { padding: 8px; }
+body.mobile:not(.sheet-open) #side { height: auto !important; top: auto; }
+body.mobile:not(.sheet-open) #side .body { display: none; }
+body.mobile:not(.sheet-open) #side .tabs { border-bottom: none; padding-bottom: 4px; }
+body.mobile:not(.sheet-open) #side .tabs button.on { top: 0; padding-bottom: 5px; }
+
+body.mobile #bottom { left: 6px; right: 6px; bottom: 6px; padding: 5px 8px; gap: 4px 8px; min-height: 0; }
+body.mobile #bottom .clock { font-size: 16px; padding: 4px 7px; }
+body.mobile #bottom .go { font-size: 15px; padding: 5px 12px; }
+body.mobile #bottom .info { flex: 1 1 100%; font-size: 12px; line-height: 1.35; max-height: 2.8em; overflow: hidden; }
+body.mobile #bottom .live { font-size: 12px; }
+
+body.mobile #tools .fx { font-size: 12px; padding: 3px 6px; }
+body.mobile #tools .warn, body.mobile #tools .ok { margin-top: 3px; font-size: 11px; }
+body.mobile #tools .row { margin: 4px 0 0; }
+
+/* 直向：工具列變成上方橫向捲動，管理面板變成下方抽屜 */
+body.mobile:not(.land) #tools { left: 6px; right: 6px; top: 6px; width: auto; max-height: 40%; padding: 5px 6px; }
+body.mobile:not(.land) #tools h4, body.mobile:not(.land) #tools > .hint { display: none; }
+body.mobile:not(.land) #tools .fxlist { display: flex; gap: 4px; overflow-x: auto; padding-bottom: 3px; scrollbar-width: thin; }
+body.mobile:not(.land) #tools .fx { width: auto; flex: none; margin: 0; flex-direction: column; align-items: center; line-height: 1.2; }
+body.mobile:not(.land) #tools .warn ~ .warn { display: none; }
+body.mobile:not(.land) #side { left: 6px; right: 6px; width: auto; top: auto; bottom: calc(var(--bh, 60px) + 12px); height: 52%; }
+
+/* 橫向：工具列在左、面板在右（可收合），營業控制在左下 */
+body.mobile.land header { flex-wrap: nowrap; overflow-x: auto; }
+body.mobile.land #tools { left: 6px; top: 6px; width: 132px; padding: 5px; max-height: calc(100% - var(--bh, 60px) - 18px); }
+body.mobile.land #tools h4 { font-size: 12px; margin: 0 0 3px; }
+body.mobile.land #tools .fx { margin: 2px 0; }
+body.mobile.land #side { right: 6px; top: 6px; bottom: 6px; width: min(46%, 360px); height: auto; }
+body.mobile.land #bottom { right: calc(min(46%, 360px) + 12px); }
+body.mobile.land.tools-on #bottom { left: 144px; }
+body.mobile.land:not(.sheet-open) #bottom { right: 6px; }
+body.mobile.land #bottom .info { flex-basis: 0; min-width: 120px; }
+body.mobile.land:not(.sheet-open) #side { bottom: auto; }
+
+body.mobile #modal { padding: 6px; }
+body.mobile #modal .win { max-height: 94dvh; }
+body.mobile #modal .body { padding: 10px; }
+body.mobile .titlebox h1 { font-size: 32px; letter-spacing: 2px; }
+body.mobile .diffs button { padding: 4px 8px; }
+body.mobile .toast { top: 50px; max-width: 92vw; text-align: center; }
+body.mobile.land header .logo, body.mobile.land header .stat.wx { display: none; }
+body.mobile.land.sheet-open #tools { display: none; }
+body.mobile.land.sheet-open #bottom { left: 6px; }
+body.mobile.land.sheet-open #bottom .info { flex-basis: 100%; }
+body.mobile.land #bottom .clock { font-size: 14px; }
+#side:empty, #bottom:empty { display: none; }

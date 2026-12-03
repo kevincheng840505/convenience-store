@@ -5,7 +5,7 @@ import { World, heatFromReplay } from './render3d.js';
 
 const SAVE = 'xiangkou-3d-save-v2';
 let S = null;
-const ui = { view: 'city', sel: 0, lot: null, tab: 'fixture', tool: null, fix: null, running: false, speed: 1, heat: false, diff: 'mom', replays: {} };
+const ui = { view: 'city', sel: 0, lot: null, tab: 'fixture', tool: null, fix: null, running: false, speed: 1, heat: false, diff: 'mom', replays: {}, sheet: false, mobile: false };
 const $ = (q) => document.querySelector(q);
 const esc = (t) => String(t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = (n) => (n < 0 ? '-$' : '$') + G.fmt(Math.abs(n));
@@ -28,12 +28,44 @@ function modal(title, html, buttons = [{ t: '好', primary: true }]) {
   });
 }
 
+// ================= 手機排版 =================
+// 窄螢幕（直向）或矮螢幕（橫向）都算手機：管理面板改成可收合，觸控擺設要多按一下確認
+const MQ = matchMedia('(max-width: 760px), (max-height: 520px)');
+const TOUCH = matchMedia('(pointer: coarse)').matches;
+ui.mobile = MQ.matches;
+function layout() {
+  document.body.classList.toggle('mobile', ui.mobile);
+  document.body.classList.toggle('sheet-open', !ui.mobile || ui.sheet);
+  const stage = $('#stage'); stage.style.top = $('#hdr').offsetHeight + 'px';
+  document.body.classList.toggle('land', ui.mobile && stage.clientWidth > stage.clientHeight);
+  document.body.classList.toggle('tools-on', !$('#tools').classList.contains('hidden'));
+  stage.style.setProperty('--bh', $('#bottom').offsetHeight + 'px');
+  if (!W3) return;
+  // 量出各面板蓋住畫面的範圍，讓 3D 鏡頭對準沒被擋住的地方
+  const R = stage.getBoundingClientRect(); const I = { l: 0, r: 0, t: 0, b: 0 };
+  ['#tools', '#side', '#bottom'].forEach(q => {
+    const el = $(q); if (!el || el.classList.contains('hidden')) return;
+    const r = el.getBoundingClientRect(); if (!r.width || !r.height) return;
+    const tall = r.height > R.height * 0.55, wide = r.width > R.width * 0.55;
+    const cx = (r.left + r.right) / 2 - R.left, cy = (r.top + r.bottom) / 2 - R.top;
+    if (tall && !wide) { if (cx < R.width / 2) I.l = Math.max(I.l, r.right - R.left); else I.r = Math.max(I.r, R.right - r.left); }
+    else if (wide && !tall) { if (cy < R.height / 2) I.t = Math.max(I.t, r.bottom - R.top); else I.b = Math.max(I.b, R.bottom - r.top); }
+  });
+  W3.setInsets(I);
+}
+MQ.addEventListener('change', () => { ui.mobile = MQ.matches; if (S) refresh(); else layout(); });
+window.addEventListener('resize', () => layout());
+
 // ================= 3D =================
 let W3;
 function initWorld() {
   W3 = new World($('#view'));
   $('#loading').remove();
-  W3.handlers.lot = (id) => { ui.lot = id; showCity(); };
+  W3.handlers.lot = (id) => {
+    ui.lot = id; ui.sheet = true; showCity();
+    const l = G.lotById(S, id); if (ui.mobile && l) W3.focus(l.x * 3.2, l.y * 3.2);
+  };
+  W3.handlers.preview = () => renderTools();
   W3.handlers.validate = (tool) => G.canPlace(store(), tool.type, tool.x, tool.z, tool.rot, tool.kind === 'move' ? tool.fid : undefined);
   W3.handlers.place = (tool) => {
     const st = store();
@@ -47,7 +79,7 @@ function initWorld() {
     ui.fix = st.fixtures[st.fixtures.length - 1].id; ui.tab = 'fixture';
     save(); redrawStore(); refresh();
   };
-  W3.handlers.pickFixture = (fid) => { if (ui.running) return; ui.fix = fid; if (fid) ui.tab = 'fixture'; W3.selected = fid; redrawStore(); refresh(); };
+  W3.handlers.pickFixture = (fid) => { if (ui.running) return; ui.fix = fid; if (fid) { ui.tab = 'fixture'; ui.sheet = true; } W3.selected = fid; redrawStore(); refresh(); };
   window.addEventListener('keydown', (e) => {
     if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
     if ((e.key === 'r' || e.key === 'R') && ui.tool) { ui.tool.rot = (ui.tool.rot + 1) % 4; W3.setTool(ui.tool); }
@@ -55,10 +87,11 @@ function initWorld() {
   });
 }
 function setTool(t) { ui.tool = t; W3.setTool(t); }
-function showCity() { ui.view = 'city'; setTool(null); W3.setPanels(0, 420); W3.showCity(S, ui.lot); refresh(); }
+function showCity() { ui.view = 'city'; setTool(null); refresh(); W3.showCity(S, ui.lot); }
 function showStore() {
   if (!S.stores.length) return showCity();
-  ui.view = 'store'; W3.selected = ui.fix; W3.setPanels(200, 420); W3.showStore(S, store()); redrawStore();
+  if (ui.view !== 'store') ui.sheet = false;
+  ui.view = 'store'; W3.selected = ui.fix; refresh(); W3.showStore(S, store()); redrawStore();
   const team = store().schedule[0].map(id => S.staff.find(p => p.id === id)).filter(Boolean);
   W3.placeStaff(team.map(p => ({ name: p.name, look: p.look })));
   refresh();
@@ -77,7 +110,7 @@ function title() {
     <p>選地段、自己擺貨架、挑店員、跟${RIVAL_NAME}拚生意。<br>每個營業日代表一週，四週一個月；<b>連續兩個月虧損就破產</b>。</p>
     <div class="row" style="justify-content:center"><label for="brand">連鎖店名稱</label> <input id="brand" maxlength="8" value="晴天便利" style="font-size:16px;width:10em"></div>
     <div class="diffs">${Object.entries(DIFFICULTY).map(([k, d]) => `<button data-d="${k}" class="${k === ui.diff ? 'on' : ''}">${d.name}<br><small>起始資金 ${G.fmt(d.cash)}</small></button>`).join('')}</div>
-    <p class="hint">滑鼠左鍵拖曳旋轉、右鍵拖曳平移、滾輪縮放。擺設時按 R 旋轉。</p>
+    <p class="hint">${TOUCH ? '單指拖曳旋轉視角，雙指捏合縮放、拖曳平移。擺貨架時先點地板預覽，再按「✔ 放這裡」。' : '滑鼠左鍵拖曳旋轉、右鍵拖曳平移、滾輪縮放。擺設時按 R 旋轉。'}</p>
   </div><div class="foot">${has ? '<button id="cont">繼續上次</button>' : ''}<button class="primary" id="new">開新遊戲</button></div></div>`;
   $('#modal').classList.add('show');
   document.querySelectorAll('.diffs button').forEach(b => b.onclick = () => { ui.diff = b.dataset.d; document.querySelectorAll('.diffs button').forEach(x => x.classList.toggle('on', x === b)); });
@@ -95,7 +128,7 @@ function refresh() {
   const W = WEATHER[S.weather]; const f = G.festival(S);
   $('#hdr').innerHTML = `<div class="logo">巷口便利王 <small>3D</small></div>
     <div class="stat">📅 ${G.dateText(S)}</div>
-    <div class="stat">${W.icon} 本週${W.name}${f ? `・🎊${f.name}` : ''}</div>
+    <div class="stat wx">${W.icon} 本週${W.name}${f ? `・🎊${f.name}` : ''}</div>
     <div class="stat">💰 <b>${money(S.cash)}</b></div>
     <div class="stat">🏪 ${S.stores.length} 家・👥 ${S.staff.length} 人</div>
     ${S.lossStreak ? '<div class="stat">⚠️ 上月虧損</div>' : ''}
@@ -107,7 +140,7 @@ function refresh() {
   if ($('#toStore')) { $('#toStore').onclick = () => !ui.running && showStore(); $('#pickStore').onchange = (e) => { if (ui.running) return; ui.sel = +e.target.value; ui.fix = null; showStore(); }; }
   $('#help').onclick = help;
   $('#home').onclick = async () => { if (!ui.running && await modal('回標題', '進度已自動存檔。', [{ t: '取消' }, { t: '回標題', primary: true }])) title(); };
-  renderTools(); renderSide(); renderBottom();
+  renderTools(); renderSide(); renderBottom(); layout();
 }
 
 // ---------- 左側：擺設工具 ----------
@@ -116,15 +149,21 @@ function renderTools() {
   if (ui.view !== 'store' || ui.running) { el.classList.add('hidden'); return; }
   el.classList.remove('hidden');
   const st = store(); const chk = G.checkLayout(st);
+  const touchTool = ui.tool && TOUCH;
   el.innerHTML = `<h4>🛠️ 店面擺設</h4>
-    <button class="fx ${!ui.tool ? 'on' : ''}" data-tool="">👆 選取／調整</button>
-    ${Object.entries(FIXTURES).map(([k, F]) => `<button class="fx ${ui.tool?.kind === 'place' && ui.tool.type === k ? 'on' : ''}" data-tool="${k}" title="${F.w}×${F.d} 格，${F.slots} 個陳列位">${F.name}<small>${G.fmt(F.cost / 1000)}k</small></button>`).join('')}
-    ${ui.tool ? `<div class="hint">在地板上點一下放置，按 <b>R</b> 旋轉，Esc 取消。</div><button class="small" id="rot">↻ 旋轉</button>` : ''}
+    <div class="fxlist"><button class="fx ${!ui.tool ? 'on' : ''}" data-tool="">👆 選取</button>
+    ${Object.entries(FIXTURES).map(([k, F]) => `<button class="fx ${ui.tool?.kind === 'place' && ui.tool.type === k ? 'on' : ''}" data-tool="${k}" title="${F.w}×${F.d} 格，${F.slots} 個陳列位">${F.name}<small>${G.fmt(F.cost / 1000)}k</small></button>`).join('')}</div>
+    ${ui.tool ? `<div class="toolbar">${touchTool
+      ? `<span class="hint">${ui.tool.x == null ? '點地板選位置' : W3.ghostErr ? `<span class="neg">${esc(W3.ghostErr)}</span>` : '綠色＝可以放'}</span>
+         <button class="small" id="rot">↻ 旋轉</button><button class="small" id="cancelTool">✕ 取消</button>${ui.tool.x != null ? `<button class="small green" id="placeHere" ${W3.ghostErr ? 'disabled' : ''}>✔ 放這裡</button>` : ''}`
+      : `<span class="hint">在地板上點一下放置，按 <b>R</b> 旋轉，Esc 取消。</span><button class="small" id="rot">↻ 旋轉</button>`}</div>` : ''}
     <div class="row"><button class="small" id="tpl">套用建議配置</button><button class="small ${ui.heat ? 'on' : ''}" id="heat">動線熱度</button></div>
     ${chk.ok ? '<div class="ok">✔ 配置沒問題，可以營業</div>' : chk.problems.map(p => `<div class="warn">⚠ ${esc(p)}</div>`).join('')}
     <div class="hint" style="margin-top:6px">店面 ${st.w}×${st.d} 格・門在前方</div>`;
-  el.querySelectorAll('[data-tool]').forEach(b => b.onclick = () => { const k = b.dataset.tool; setTool(k ? { kind: 'place', type: k, rot: 0 } : null); refresh(); });
-  if ($('#rot')) $('#rot').onclick = () => { ui.tool.rot = (ui.tool.rot + 1) % 4; W3.setTool(ui.tool); };
+  el.querySelectorAll('[data-tool]').forEach(b => b.onclick = () => { const k = b.dataset.tool; setTool(k ? { kind: 'place', type: k, rot: 0 } : null); if (k && ui.mobile) ui.sheet = false; refresh(); });
+  if ($('#rot')) $('#rot').onclick = () => { ui.tool.rot = (ui.tool.rot + 1) % 4; W3.setTool(ui.tool); if (TOUCH) renderTools(); };
+  if ($('#cancelTool')) $('#cancelTool').onclick = () => { setTool(null); refresh(); };
+  if ($('#placeHere')) $('#placeHere').onclick = () => { W3.handlers.place(ui.tool); renderTools(); };
   $('#tpl').onclick = async () => {
     if (st.fixtures.length && await modal('套用建議配置', '會把目前的設備全部退掉（全額退費），換成阿福伯建議的配置。', [{ t: '取消' }, { t: '套用', primary: true }]) !== 1) return;
     const r = G.applyTemplate(S, st); ui.fix = null; save(); redrawStore(); act(null, r.ok ? '擺好了！記得排班和進貨' : '擺好了，但還有問題要處理');
@@ -135,15 +174,21 @@ function renderTools() {
 // ---------- 右側面板 ----------
 function renderSide() {
   const el = $('#side');
-  if (ui.view === 'city') { el.innerHTML = `<div class="body">${cityPanel()}</div>`; bindCity(); return; }
+  const grip = `<button class="grip" id="sheetToggle" aria-expanded="${ui.sheet}">${ui.sheet ? '▾ 收起' : '▴ 展開'}</button>`;
+  if (ui.view === 'city') {
+    el.innerHTML = `<div class="tabs citybar"><span class="tabname">${ui.lot ? '📍 地段資訊' : '🗺️ 城市地圖'}</span>${grip}</div><div class="body">${cityPanel()}</div>`;
+    bindCity(); bindGrip(); return;
+  }
   const tabs = [['fixture', '陳列'], ['stock', '進貨'], ['price', '價格'], ['staff', '員工'], ['report', '報表']];
-  el.innerHTML = `<div class="tabs">${tabs.map(([k, n]) => `<button data-t="${k}" class="${ui.tab === k ? 'on' : ''}">${n}</button>`).join('')}</div><div class="body" id="sideBody"></div>`;
-  el.querySelectorAll('[data-t]').forEach(b => b.onclick = () => { ui.tab = b.dataset.t; renderSide(); });
+  el.innerHTML = `<div class="tabs">${tabs.map(([k, n]) => `<button data-t="${k}" class="${ui.tab === k && (ui.sheet || !ui.mobile) ? 'on' : ''}">${n}</button>`).join('')}${grip}</div><div class="body" id="sideBody"></div>`;
+  el.querySelectorAll('[data-t]').forEach(b => b.onclick = () => { ui.tab = b.dataset.t; if (ui.mobile && !ui.sheet) { ui.sheet = true; return refresh(); } renderSide(); });
+  bindGrip();
   const body = $('#sideBody'); const st0 = body.scrollTop;
   body.innerHTML = { fixture: fixturePanel, stock: stockPanel, price: pricePanel, staff: staffPanel, report: reportPanel }[ui.tab]();
   bindSide(body); body.scrollTop = st0;
 }
 
+function bindGrip() { $('#sheetToggle').onclick = () => { ui.sheet = !ui.sheet; refresh(); }; }
 function mixBar(mix) {
   return `<div class="mix">${Object.entries(mix).map(([k, v]) => `<div style="width:${v * 100}%;background:${CUSTOMER_TYPES[k].color}" title="${CUSTOMER_TYPES[k].name} ${Math.round(v * 100)}%"></div>`).join('')}</div>
     <div class="legend">${Object.entries(mix).map(([k, v]) => `<span><i style="background:${CUSTOMER_TYPES[k].color}"></i>${CUSTOMER_TYPES[k].name} ${Math.round(v * 100)}%</span>`).join('')}</div>`;
@@ -293,7 +338,7 @@ function bindSide(b) {
     const f = st.fixtures.find(q => q.id === ui.fix); if (!f) return;
     const a = x.dataset.fx;
     if (a === 'rot') { for (let k = 1; k <= 3; k++) { const r = (f.rot + k) % 4; if (!G.moveFixture(st, f.id, f.x, f.z, r)) { save(); redrawStore(); return refresh(); } } toast('⚠️ 這裡轉不過去'); }
-    if (a === 'move') { setTool({ kind: 'move', fid: f.id, type: f.type, rot: f.rot }); toast('在地板上點新位置'); refresh(); }
+    if (a === 'move') { setTool({ kind: 'move', fid: f.id, type: f.type, rot: f.rot }); if (ui.mobile) ui.sheet = false; toast('在地板上點新位置'); refresh(); }
     if (a === 'sell') { G.sellFixture(S, st, f.id); ui.fix = null; save(); redrawStore(); refresh(); }
     if (a === 'close') { ui.fix = null; redrawStore(); refresh(); }
   });
@@ -340,7 +385,7 @@ async function startDay() {
   const { report, month, replays } = G.simulateDay(S);
   ui.replays = replays; save();
   if (ui.view !== 'store') showStore();
-  ui.running = true; if (ui.speed === 'skip') ui.speed = 1; refresh();
+  ui.running = true; if (ui.mobile) ui.sheet = false; if (ui.speed === 'skip') ui.speed = 1; refresh();
   const st = store(); const rp = replays[st.id]; const R = report.stores.find(r => r.id === st.id);
   W3.showStore(S, st); W3.renderFixtures([]); W3.updateStock(rp.snapshots[0].stock);
   await new Promise(res => W3.play(rp, {
@@ -412,4 +457,4 @@ try {
   $('#loading') && ($('#loading').textContent = '這台電腦的瀏覽器無法顯示 3D 畫面（需要 WebGL）。');
   console.error(e);
 }
-window.__game = { get S() { return S; }, ui, G, refresh, showStore, showCity };
+window.__game = { get S() { return S; }, get W3() { return W3; }, ui, G, refresh, showStore, showCity };
