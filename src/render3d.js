@@ -413,7 +413,7 @@ export class World {
   }
   _bindPointer() {
     let down = null;
-    this.canvas.addEventListener('pointerdown', (e) => { down = [e.clientX, e.clientY]; });
+    this.canvas.addEventListener('pointerdown', (e) => { down = [e.clientX, e.clientY]; this.lastPointer = e.pointerType; });
     this.canvas.addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse') this._moveGhost(e); });
     this.canvas.addEventListener('pointerup', (e) => {
       if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 6) return; down = null;
