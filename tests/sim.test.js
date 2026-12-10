@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as G from '../src/sim.js';
-import { FIXTURES } from '../src/data.js';
+import { FIXTURES, DIFFICULTY } from '../src/data.js';
+import { heatFromReplay } from '../src/grid.js';
 
 function setup(district = 'school', seed = 7) {
   G.seed(seed);
@@ -147,4 +148,66 @@ test('快照第一張完整，之後只記有變的貨架', () => {
   assert.ok(snapshots.slice(1).some(sn => size(sn) < full));
   let prev = { ...snapshots[0].stock };
   for (const sn of snapshots.slice(1)) for (const id in sn.stock) { assert.ok(prev[id]); prev[id] = sn.stock[id]; }
+});
+
+test('固定 seed 的 simulateDay 可以重現', () => {
+  const run = (seed) => {
+    const { s, st } = setup('office', seed);
+    G.applyTemplate(s, st); staffUp(s, st);
+    const out = [];
+    for (let i = 0; i < 5; i++) { G.autoBuy(s); out.push(G.simulateDay(s)); }
+    return JSON.stringify([out, s]);
+  };
+  assert.equal(run(21), run(21));
+  assert.notEqual(run(21), run(22));
+});
+
+test('12 個月內競爭店數量不超過 rivalMax', () => {
+  for (const [diff, { rivalMax }] of Object.entries(DIFFICULTY)) {
+    G.seed(5);
+    const s = G.newGame('測試', diff); // 不開店，讓對手毫無阻力地擴張
+    s.rival.cash = 1e8;
+    let most = 0;
+    for (let w = 0; w < 48; w++) { G.simulateDay(s); s.cash = 1e6; most = Math.max(most, s.rival.stores.length); assert.ok(s.rival.stores.length <= rivalMax, `${diff} 第 ${w} 週 ${s.rival.stores.length}`); }
+    assert.ok(most > DIFFICULTY[diff].rivalStart, `${diff} 完全沒展店，測試沒有意義`);
+    assert.equal(new Set(s.rival.stores.map(r => r.lotId)).size, s.rival.stores.length);
+  }
+});
+
+test('heatFromReplay：店外、小數座標、負座標不算，離店路線要算', () => {
+  assert.deepEqual(heatFromReplay({ customers: [] }), {});
+  const replay = { customers: [
+    { path: [[0, 2, 9], [1, 2, 6], [2, 2.5, 5], [3, -1, 4], [4, 2, 6], [5, 0, 0]] },            // 沒買東西，沒有 leave
+    { path: [[0, 2, 6]], leave: [[9, 3, 6], [10, 3, 7]] },
+  ] };
+  assert.deepEqual(heatFromReplay(replay, 7), { '2,6': 3, '0,0': 1, '3,6': 1 }); // z＝7 是店外
+  assert.equal(heatFromReplay(replay)['2,9'], 1); // 不給深度就全算
+});
+
+test('checkLayout 邊界：空店、只有櫃台、熱食台沒貼櫃台、沒放商品', () => {
+  const { s, st } = setup();
+  let c = G.checkLayout(st);
+  assert.equal(c.ok, false); assert.deepEqual(c.bad, []);
+  assert.ok(c.problems.some(p => p.includes('收銀櫃台')) && c.problems.some(p => p.includes('沒有任何商品')));
+
+  G.placeFixture(s, st, 'counter', 5, st.d - 2, 2, true);
+  c = G.checkLayout(st); assert.equal(c.problems.length, 1); assert.match(c.problems[0], /沒有任何商品/);
+
+  G.placeFixture(s, st, 'hot', 0, 0, 0, true); const hot = st.fixtures[1];
+  assert.deepEqual(G.checkLayout(st).bad, [hot.id]);
+  assert.equal(G.moveFixture(st, hot.id, 4, st.d - 2, 2), null);
+  assert.equal(G.checkLayout(st).ok, true);
+
+  G.setSlot(s, st, hot.id, 0, null); G.setSlot(s, st, hot.id, 1, null); // 擺設沒動、只清掉商品，快取不能讓它漏判
+  assert.match(G.checkLayout(st).problems.join(), /沒有任何商品/);
+});
+
+test('擺設邊界：貼邊可以、超出一格不行、轉向後佔地會對調', () => {
+  const { st } = setup();
+  assert.equal(G.canPlace(st, 'shelf', st.w - 2, 0, 0), null);
+  assert.match(G.canPlace(st, 'shelf', st.w - 1, 0, 0), /範圍/);
+  assert.match(G.canPlace(st, 'shelf', 0, -1, 0), /範圍/);
+  assert.match(G.canPlace(st, 'shelf', 0, 0, 2), /擋住/); // 面向後牆
+  assert.deepEqual(G.footprint({ type: 'shelf', x: 3, z: 2, rot: 1 }), [[3, 2], [3, 3]]);
+  assert.deepEqual(G.accessCells({ type: 'shelf', x: 3, z: 2, rot: 1 }), [[4, 2], [4, 3]]);
 });

@@ -24,6 +24,7 @@ npm start          # 等同 python3 -m http.server 8080
 |---|---|
 | `src/data.js` | 商品、陳列設備、客群、地段、員工個性等資料表 |
 | `src/sim.js` | 遊戲邏輯與營業模擬（不碰 DOM，可在 node 測試） |
+| `src/grid.js` | 店面格子：佔地、走道 BFS、配置檢查、動線熱度 |
 | `src/save.js` | 存檔的驗證、版本升級、損毀備份 |
 | `src/render3d.js` | Three.js 3D 畫面：城市、店內、人物、營業動畫 |
 | `src/main.js` | 介面與遊戲流程 |

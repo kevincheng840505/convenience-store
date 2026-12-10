@@ -77,3 +77,19 @@ test('讀檔後發的新編號不會跟舊的相撞', () => {
   const ids = [...r.staff, ...r.candidates, ...r.stores, ...r.stores.flatMap(x => x.fixtures)].map(x => x.id);
   assert.equal(new Set(ids).size, ids.length);
 });
+
+test('存檔 round-trip：讀回來的內容一樣，接著玩的結果也一樣', () => {
+  const s = playing(5); // 跨過一次月底
+  const r = parseSave(serialize(s));
+  assert.ok(r.ok, r.error);
+  const { lastReport, ...kept } = clone(s);
+  assert.deepEqual(clone(r.state), kept);
+  assert.equal(serialize(parseSave(serialize(r.state)).state), serialize(r.state));
+  const go = (x) => { G.seed(99); G.autoBuy(x); G.simulateDay(x); const { lastReport: _, ...rest } = clone(x); return rest; };
+  assert.deepEqual(go(r.state), go(s));
+});
+
+test('剛開局、還沒開店的存檔也能讀回來', () => {
+  G.seed(1); const s = G.newGame('空', 'doctor');
+  assert.ok(parseSave(serialize(s)).ok);
+});

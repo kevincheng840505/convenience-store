@@ -144,8 +144,12 @@ async function importSave(file, overwrite) {
 // ================= 主介面 =================
 function refresh() {
   if (!S) return;
+  $('#hdr').innerHTML = headerHtml(); bindHeader();
+  renderTools(); renderSide(); renderBottom(); layout();
+}
+function headerHtml() {
   const W = WEATHER[S.weather]; const f = G.festival(S);
-  $('#hdr').innerHTML = `<div class="logo">巷口便利王 <small>3D</small></div>
+  return `<div class="logo">巷口便利王 <small>3D</small></div>
     <div class="stat">📅 ${G.dateText(S)}</div>
     <div class="stat wx">${W.icon} 本週${W.name}${f ? `・🎊${f.name}` : ''}</div>
     <div class="stat">💰 <b>${money(S.cash)}</b></div>
@@ -155,6 +159,8 @@ function refresh() {
     <button id="toCity" class="${ui.view === 'city' ? 'on' : ''}">🗺️ 城市</button>
     ${S.stores.length ? `<select id="pickStore" aria-label="選擇店面">${S.stores.map((st, i) => `<option value="${i}" ${i === ui.sel ? 'selected' : ''}>${esc(G.storeName(S, st))}</option>`).join('')}</select><button id="toStore" class="${ui.view === 'store' ? 'on' : ''}">🏪 店內</button>` : ''}
     <button id="quality" title="低畫質：關閉陰影與櫃內燈光，舊電腦或手機比較順">畫質：${W3.quality === 'low' ? '低' : '高'}</button><button id="help">說明</button><button id="home">標題</button>`;
+}
+function bindHeader() {
   $('#toCity').onclick = () => !ui.running && showCity();
   if ($('#toStore')) { $('#toStore').onclick = () => !ui.running && showStore(); $('#pickStore').onchange = (e) => { if (ui.running) return; ui.sel = +e.target.value; ui.fix = null; showStore(); }; }
   $('#quality').onclick = () => {
@@ -164,27 +170,37 @@ function refresh() {
   };
   $('#help').onclick = help;
   $('#home').onclick = async () => { if (!ui.running && await modal('回標題', '進度已自動存檔。', [{ t: '取消' }, { t: '回標題', primary: true }])) title(); };
-  renderTools(); renderSide(); renderBottom(); layout();
 }
 
 // ---------- 左側：擺設工具 ----------
+function toolButton(k) {
+  const F = FIXTURES[k];
+  return `<button class="fx ${ui.tool?.kind === 'place' && ui.tool.type === k ? 'on' : ''}" data-tool="${k}" title="${F.w}×${F.d} 格，${F.slots} 個陳列位">${F.name}<small>${G.fmt(F.cost / 1000)}k</small></button>`;
+}
+// 正在擺設備時的操作列
+function placingBar() {
+  // 依最後一次在 3D 畫面上用的是手指／觸控筆還是滑鼠決定（觸控筆電兩種都有）
+  const touchTool = W3.lastPointer ? W3.lastPointer !== 'mouse' : TOUCH;
+  return `<div class="toolbar">${touchTool
+      ? `<span class="hint">${ui.tool.x == null ? '點地板選位置' : W3.ghostErr ? `<span class="neg">${esc(W3.ghostErr)}</span>` : '綠色＝可以放'}</span>
+         <button class="small" id="rot">↻ 旋轉</button><button class="small" id="cancelTool">✕ 取消</button>${ui.tool.x != null ? `<button class="small green" id="placeHere" ${W3.ghostErr ? 'disabled' : ''}>✔ 放這裡</button>` : ''}`
+      : `<span class="hint">在地板上點一下放置，按 <b>R</b> 旋轉，Esc 取消。</span><button class="small" id="rot">↻ 旋轉</button>`}</div>`;
+}
 function renderTools() {
   const el = $('#tools');
   if (ui.view !== 'store' || ui.running) { el.classList.add('hidden'); return; }
   el.classList.remove('hidden');
   const st = store(); const chk = G.checkLayout(st);
-  // 依最後一次在 3D 畫面上用的是手指／觸控筆還是滑鼠決定（觸控筆電兩種都有）
-  const touchTool = ui.tool && (W3.lastPointer ? W3.lastPointer !== 'mouse' : TOUCH);
   el.innerHTML = `<h4>🛠️ 店面擺設</h4>
     <div class="fxlist"><button class="fx ${!ui.tool ? 'on' : ''}" data-tool="">👆 選取</button>
-    ${Object.entries(FIXTURES).map(([k, F]) => `<button class="fx ${ui.tool?.kind === 'place' && ui.tool.type === k ? 'on' : ''}" data-tool="${k}" title="${F.w}×${F.d} 格，${F.slots} 個陳列位">${F.name}<small>${G.fmt(F.cost / 1000)}k</small></button>`).join('')}</div>
-    ${ui.tool ? `<div class="toolbar">${touchTool
-      ? `<span class="hint">${ui.tool.x == null ? '點地板選位置' : W3.ghostErr ? `<span class="neg">${esc(W3.ghostErr)}</span>` : '綠色＝可以放'}</span>
-         <button class="small" id="rot">↻ 旋轉</button><button class="small" id="cancelTool">✕ 取消</button>${ui.tool.x != null ? `<button class="small green" id="placeHere" ${W3.ghostErr ? 'disabled' : ''}>✔ 放這裡</button>` : ''}`
-      : `<span class="hint">在地板上點一下放置，按 <b>R</b> 旋轉，Esc 取消。</span><button class="small" id="rot">↻ 旋轉</button>`}</div>` : ''}
+    ${Object.keys(FIXTURES).map(toolButton).join('')}</div>
+    ${ui.tool ? placingBar() : ''}
     <div class="row"><button class="small" id="tpl">套用建議配置</button><button class="small ${ui.heat ? 'on' : ''}" id="heat">動線熱度</button></div>
     ${chk.ok ? '<div class="ok">✔ 配置沒問題，可以營業</div>' : chk.problems.map(p => `<div class="warn">⚠ ${esc(p)}</div>`).join('')}
     <div class="hint" style="margin-top:6px">店面 ${st.w}×${st.d} 格・門在前方</div>`;
+  bindTools(el, st);
+}
+function bindTools(el, st) {
   el.querySelectorAll('[data-tool]').forEach(b => b.onclick = () => { const k = b.dataset.tool; setTool(k ? { kind: 'place', type: k, rot: 0 } : null); if (k && ui.mobile) ui.sheet = false; refresh(); });
   if ($('#rot')) $('#rot').onclick = () => { ui.tool.rot = (ui.tool.rot + 1) % 4; W3.setTool(ui.tool); renderTools(); };
   if ($('#cancelTool')) $('#cancelTool').onclick = () => { setTool(null); refresh(); };
@@ -218,25 +234,38 @@ function mixBar(mix) {
   return `<div class="mix">${Object.entries(mix).map(([k, v]) => `<div style="width:${v * 100}%;background:${CUSTOMER_TYPES[k].color}" title="${CUSTOMER_TYPES[k].name} ${Math.round(v * 100)}%"></div>`).join('')}</div>
     <div class="legend">${Object.entries(mix).map(([k, v]) => `<span><i style="background:${CUSTOMER_TYPES[k].color}"></i>${CUSTOMER_TYPES[k].name} ${Math.round(v * 100)}%</span>`).join('')}</div>`;
 }
-function cityPanel() {
-  const l = ui.lot && G.lotById(S, ui.lot);
-  let html = `<h3>🗺️ 城市地圖</h3><p class="hint">點地圖上的地塊看看。每種地段的客人組成、尖峰時段和想買的東西都不一樣。</p>`;
-  if (!l) {
-    html += `<h4>地段種類</h4>${Object.values(DISTRICTS).map(D => `<div class="card"><b>${D.icon} ${D.name}</b>　<span class="hint">店面約 ${D.size[0]}×${D.size[1]} 格</span><br>${D.desc}${mixBar(D.mix)}</div>`).join('')}`;
-    return html;
-  }
-  const r = G.lotReport(S, l); const D = r.D;
+function districtList() {
+  return `<h4>地段種類</h4>${Object.values(DISTRICTS).map(D => `<div class="card"><b>${D.icon} ${D.name}</b>　<span class="hint">店面約 ${D.size[0]}×${D.size[1]} 格</span><br>${D.desc}${mixBar(D.mix)}</div>`).join('')}`;
+}
+function peakChart(D) {
+  const h = Array(24).fill(0);
+  Object.entries(D.mix).forEach(([k, v]) => CUSTOMER_TYPES[k].hours.forEach((x, i) => h[i] += x * v));
+  const mx = Math.max(...h);
+  return `<div class="chart" aria-label="每小時客流">${h.map((x, i) => `<div title="${i} 點" style="height:${x / mx * 100}%;background:${i >= 22 || i < 6 ? '#3a3f8f' : '#f0a43a'}"></div>`).join('')}</div><div class="hint">0 點 ─ 每小時客流 ─ 23 點（深藍是大夜班時段）</div>`;
+}
+function lotAction(l, cost) {
   const mine = S.stores.find(st => st.lotId === l.id); const riv = S.rival.stores.find(x => x.lotId === l.id);
-  const peak = (() => { const h = Array(24).fill(0); Object.entries(D.mix).forEach(([k, v]) => CUSTOMER_TYPES[k].hours.forEach((x, i) => h[i] += x * v)); const mx = Math.max(...h); return `<div class="chart" aria-label="每小時客流">${h.map((x, i) => `<div title="${i} 點" style="height:${x / mx * 100}%;background:${i >= 22 || i < 6 ? '#3a3f8f' : '#f0a43a'}"></div>`).join('')}</div><div class="hint">0 點 ─ 每小時客流 ─ 23 點（深藍是大夜班時段）</div>`; })();
-  html += `<div class="box"><h3>${D.icon} ${esc(l.name)}</h3>
+  if (mine) return `<button class="primary" data-go="${S.stores.indexOf(mine)}">進去看看我的店</button>`;
+  if (riv) return `<p><b>這裡是${RIVAL_NAME}</b>（口碑 ${riv.rep | 0}）</p>`;
+  return `<button class="primary" id="open">在這裡開${S.stores.length ? '分店' : '總店'}（${money(cost)}）</button><div class="hint">費用＝裝潢 ${G.fmt(250000)}＋兩個月押金。店是空的，要自己擺貨架和櫃台。</div>`;
+}
+function lotCard(l) {
+  const r = G.lotReport(S, l); const D = r.D;
+  return `<div class="box"><h3>${D.icon} ${esc(l.name)}</h3>
     <div class="kv"><div>地段</div><div>${D.name}</div><div>每日人潮</div><div>約 ${G.fmt(l.traffic)} 人</div><div>月租</div><div>${money(l.rent)}</div><div>店面大小</div><div>${l.w} × ${l.d} 格</div>
     <div>阿福伯評價</div><div class="stars">${stars(r.stars)}</div></div>
-    <h4>客群組成</h4>${mixBar(D.mix)}${peak}
+    <h4>客群組成</h4>${mixBar(D.mix)}${peakChart(D)}
     <p>💬 阿福伯：「${r.line}${D.desc}」</p>${r.warn.length ? `<p class="neg">⚠ ${r.warn.join('；')}</p>` : ''}
-    ${mine ? `<button class="primary" data-go="${S.stores.indexOf(mine)}">進去看看我的店</button>` : riv ? `<p><b>這裡是${RIVAL_NAME}</b>（口碑 ${riv.rep | 0}）</p>` : `<button class="primary" id="open">在這裡開${S.stores.length ? '分店' : '總店'}（${money(r.cost)}）</button><div class="hint">費用＝裝潢 ${G.fmt(250000)}＋兩個月押金。店是空的，要自己擺貨架和櫃台。</div>`}
+    ${lotAction(l, r.cost)}
     </div>`;
-  html += `<h4>${RIVAL_NAME}（${S.rival.stores.length} 家）</h4><div class="hint">${S.rival.stores.map(x => DISTRICTS[G.lotById(S, x.lotId).district].name).join('、') || '沒有店了'}</div>`;
-  return html;
+}
+function rivalList() {
+  return `<h4>${RIVAL_NAME}（${S.rival.stores.length} 家）</h4><div class="hint">${S.rival.stores.map(x => DISTRICTS[G.lotById(S, x.lotId).district].name).join('、') || '沒有店了'}</div>`;
+}
+function cityPanel() {
+  const l = ui.lot && G.lotById(S, ui.lot);
+  const intro = `<h3>🗺️ 城市地圖</h3><p class="hint">點地圖上的地塊看看。每種地段的客人組成、尖峰時段和想買的東西都不一樣。</p>`;
+  return intro + (l ? lotCard(l) + rivalList() : districtList());
 }
 function bindCity() {
   const o = $('#open');
@@ -255,22 +284,21 @@ function bindCity() {
 }
 
 // 陳列
-function fixturePanel() {
-  const st = store(); const f = st.fixtures.find(x => x.id === ui.fix);
-  if (!f) {
-    const R = st.last;
-    const rows = st.fixtures.filter(x => !FIXTURES[x.type].isCounter).map(x => { const fs = R?.fixSales?.[x.id]; return { x, rev: fs?.rev || 0, n: fs?.n || 0, imp: fs?.imp || 0 }; }).sort((a, b) => b.rev - a.rev);
-    return `<h3>陳列</h3><p class="hint">在 3D 畫面點一下貨架，就能決定上面擺什麼。</p>
-      <div class="box"><b>擺放的學問</b><br>
-      ・<b>視線高度</b>那層（上層）順手購買率 ×${TIER_MULT.eye}，下層 ×${TIER_MULT.low}。<br>
-      ・<b>櫃台旁</b>：口香糖、巧克力、電池、雨傘這類「結帳順手拿」的東西，購買率大幅提高。<br>
-      ・<b>門口附近</b>：路過的人比較多。<br>
-      ・客人會照走道走，<b>熱門商品放裡面</b>，會帶著客人經過更多貨架。<br>
-      ・熱食台、咖啡機要<b>緊貼櫃台</b>。</div>
-      ${R ? `<h4>上週各設備業績（${money(R.rev)}／天）</h4><table class="grid"><tr><th class="l">設備</th><th>件數</th><th>營收</th><th>順手買</th></tr>${rows.map(r => `<tr><td class="l"><button class="small" data-fix="${r.x.id}">${FIXTURES[r.x.type].name}</button> <span class="hint">${r.x.slots.filter(Boolean).map(p => PROD[p].name).join('、')}</span></td><td>${r.n}</td><td>${money(r.rev)}</td><td>${r.n ? Math.round(r.imp / r.n * 100) : 0}%</td></tr>`).join('')}</table>` : ''}`;
-  }
+// 沒選設備時：擺放教學＋各設備業績
+function fixtureSummary(st) {
+  const R = st.last;
+  const rows = st.fixtures.filter(x => !FIXTURES[x.type].isCounter).map(x => { const fs = R?.fixSales?.[x.id]; return { x, rev: fs?.rev || 0, n: fs?.n || 0, imp: fs?.imp || 0 }; }).sort((a, b) => b.rev - a.rev);
+  return `<h3>陳列</h3><p class="hint">在 3D 畫面點一下貨架，就能決定上面擺什麼。</p>
+    <div class="box"><b>擺放的學問</b><br>
+    ・<b>視線高度</b>那層（上層）順手購買率 ×${TIER_MULT.eye}，下層 ×${TIER_MULT.low}。<br>
+    ・<b>櫃台旁</b>：口香糖、巧克力、電池、雨傘這類「結帳順手拿」的東西，購買率大幅提高。<br>
+    ・<b>門口附近</b>：路過的人比較多。<br>
+    ・客人會照走道走，<b>熱門商品放裡面</b>，會帶著客人經過更多貨架。<br>
+    ・熱食台、咖啡機要<b>緊貼櫃台</b>。</div>
+    ${R ? `<h4>上週各設備業績（${money(R.rev)}／天）</h4><table class="grid"><tr><th class="l">設備</th><th>件數</th><th>營收</th><th>順手買</th></tr>${rows.map(r => `<tr><td class="l"><button class="small" data-fix="${r.x.id}">${FIXTURES[r.x.type].name}</button> <span class="hint">${r.x.slots.filter(Boolean).map(p => PROD[p].name).join('、')}</span></td><td>${r.n}</td><td>${money(r.rev)}</td><td>${r.n ? Math.round(r.imp / r.n * 100) : 0}%</td></tr>`).join('')}</table>` : ''}`;
+}
+function fixtureTags(st, f) {
   const F = FIXTURES[f.type]; const near = G.counterNear(st, f);
-  const fs = st.last?.fixSales?.[f.id];
   const tags = [];
   if (F.isCounter) tags.push('收銀台');
   if (near && !F.isCounter) tags.push('緊貼櫃台');
@@ -278,16 +306,34 @@ function fixturePanel() {
   const door = G.entryCells(st)[0];
   if (Math.abs(ac[0] - door[0]) + Math.abs(ac[1] - door[1]) <= 3) tags.push('靠近門口');
   if (F.needCounter && !near) tags.push('⚠ 沒貼櫃台，不能賣');
-  const options = (cur) => `<option value="">（空著）</option>` + PRODUCTS.filter(p => F.cats.includes(p.cat)).map(p => `<option value="${p.id}" ${p.id === cur ? 'selected' : ''}>${p.name}（${p.cost}→${p.ref}）</option>`).join('');
-  return `<h3>${F.name}</h3><div>${tags.map(t => `<span class="tag">${t}</span>`).join('')}</div>
+  return tags;
+}
+function slotOptions(F, cur) {
+  return `<option value="">（空著）</option>` + PRODUCTS.filter(p => F.cats.includes(p.cat)).map(p => `<option value="${p.id}" ${p.id === cur ? 'selected' : ''}>${p.name}（${p.cost}→${p.ref}）</option>`).join('');
+}
+function slotRow(f, i) {
+  const F = FIXTURES[f.type]; const pid = f.slots[i];
+  return `<div class="slot"><div><b>${F.tiers[i] === 'eye' ? '👀 視線層' : '⬇ 下層'}</b><br><span class="hint">第 ${i + 1} 格</span></div>
+      <div><select data-slot="${i}" aria-label="第 ${i + 1} 格商品">${slotOptions(F, pid)}</select><br>${pid ? `<span class="bar"><i style="width:${Math.min(100, f.stock[i] / F.cap * 100)}%"></i></span> <span class="hint">架上 ${f.stock[i]}／${F.cap}　倉庫 ${S.warehouse[pid]}</span>` : ''}</div></div>`;
+}
+function fixturePanel() {
+  const st = store(); const f = st.fixtures.find(x => x.id === ui.fix);
+  if (!f) return fixtureSummary(st);
+  const F = FIXTURES[f.type];
+  const fs = st.last?.fixSales?.[f.id];
+  return `<h3>${F.name}</h3><div>${fixtureTags(st, f).map(t => `<span class="tag">${t}</span>`).join('')}</div>
     ${fs ? `<p>上週：賣出 ${fs.n} 件、${money(fs.rev)}，其中 ${Math.round(fs.imp / fs.n * 100)}% 是順手買的。</p>` : ''}
     ${F.isCounter ? `<p class="hint">一台櫃台＝一台收銀機。同一班有幾個店員，就能開幾台。客人排太久會把東西放回去走掉。</p>` :
-    `<div>${f.slots.map((pid, i) => `<div class="slot"><div><b>${F.tiers[i] === 'eye' ? '👀 視線層' : '⬇ 下層'}</b><br><span class="hint">第 ${i + 1} 格</span></div>
-      <div><select data-slot="${i}" aria-label="第 ${i + 1} 格商品">${options(pid)}</select><br>${pid ? `<span class="bar"><i style="width:${Math.min(100, f.stock[i] / F.cap * 100)}%"></i></span> <span class="hint">架上 ${f.stock[i]}／${F.cap}　倉庫 ${S.warehouse[pid]}</span>` : ''}</div></div>`).join('')}</div>`}
+    `<div>${f.slots.map((pid, i) => slotRow(f, i)).join('')}</div>`}
     <div class="row"><button data-fx="rot">↻ 旋轉</button><button data-fx="move">✥ 移動</button><button class="danger" data-fx="sell">賣掉（回收 ${G.fmt(F.cost * 0.6)}）</button><button data-fx="close">完成</button></div>`;
 }
 
 // 進貨
+function stockRow(p, on) {
+  const sug = on ? G.suggest(S, p.id) : 0;
+  return `<tr class="${on ? '' : 'off'}"><td class="l">${p.name}${p.perish ? ' 🥚' : p.dayEnd ? ' 🔥' : ''}</td><td>${p.cost}</td><td>${S.warehouse[p.id]}</td><td>${S.lastSold?.[p.id] ?? '-'}</td><td class="${S.lastMissed?.[p.id] ? 'neg' : ''}">${S.lastMissed?.[p.id] || '-'}</td>
+    <td class="l">${on ? `<button class="small" data-buy="${p.id}" data-q="20">+20</button> <button class="small" data-buy="${p.id}" data-q="100">+100</button>${sug ? ` <button class="small green" data-buy="${p.id}" data-q="${sug}">補${sug}</button>` : ''}` : '<span class="hint">沒陳列</span>'}</td></tr>`;
+}
 function stockPanel() {
   const sold = G.soldEverywhere(S); const used = G.whUsed(S);
   const cats = [...new Set(PRODUCTS.map(p => p.cat))];
@@ -295,23 +341,23 @@ function stockPanel() {
     <div class="row">${G.fmt(used)} / ${G.fmt(S.whCap)} <span class="bar" style="width:140px"><i style="width:${used / S.whCap * 100}%"></i></span><button class="small" id="whup">擴建 +3000（${G.fmt(G.whUpCost(S))}）</button></div>
     <div class="row"><button class="primary" id="auto">🚚 一鍵補貨</button><span class="hint">所有分店共用。建議量 ≈ 上次賣量＋缺貨，並考慮天氣節慶。鮮食每天會壞 35%，熱食打烊就丟。</span></div>
     <table class="grid"><tr><th class="l">商品</th><th>進價</th><th>倉庫</th><th>上次賣</th><th>缺貨</th><th class="l">進貨</th></tr>
-    ${cats.map(c => `<tr><td class="l" colspan="6"><span class="chip">${CAT_NAMES[c]}</span></td></tr>` + PRODUCTS.filter(p => p.cat === c).map(p => {
-      const on = sold.has(p.id); const sug = on ? G.suggest(S, p.id) : 0;
-      return `<tr class="${on ? '' : 'off'}"><td class="l">${p.name}${p.perish ? ' 🥚' : p.dayEnd ? ' 🔥' : ''}</td><td>${p.cost}</td><td>${S.warehouse[p.id]}</td><td>${S.lastSold?.[p.id] ?? '-'}</td><td class="${S.lastMissed?.[p.id] ? 'neg' : ''}">${S.lastMissed?.[p.id] || '-'}</td>
-        <td class="l">${on ? `<button class="small" data-buy="${p.id}" data-q="20">+20</button> <button class="small" data-buy="${p.id}" data-q="100">+100</button>${sug ? ` <button class="small green" data-buy="${p.id}" data-q="${sug}">補${sug}</button>` : ''}` : '<span class="hint">沒陳列</span>'}</td></tr>`;
-    }).join('')).join('')}</table>`;
+    ${cats.map(c => `<tr><td class="l" colspan="6"><span class="chip">${CAT_NAMES[c]}</span></td></tr>` + PRODUCTS.filter(p => p.cat === c).map(p => stockRow(p, sold.has(p.id))).join('')).join('')}</table>`;
 }
 
 // 價格
+function priceRow(st, p, on) {
+  const face = (r) => r <= 1.0 ? '😄' : r <= 1.15 ? '🙂' : r <= 1.3 ? '🤔' : '😠';
+  const pr = st.prices[p.id]; const r = pr / p.ref;
+  return `<tr class="${on ? '' : 'off'}"><td class="l">${p.name}</td><td>${p.cost}</td><td>${p.ref}</td>
+      <td><input type="number" data-price="${p.id}" value="${pr}" min="1" style="width:62px" aria-label="${p.name}售價"></td><td class="${pr - p.cost < p.cost * 0.15 ? 'neg' : ''}">${Math.round((pr - p.cost) / pr * 100)}%</td><td>${face(r)}</td></tr>`;
+}
 function pricePanel() {
   const st = store(); const shown = new Set(st.fixtures.flatMap(f => f.slots).filter(Boolean));
-  const face = (r) => r <= 1.0 ? '😄' : r <= 1.15 ? '🙂' : r <= 1.3 ? '🤔' : '😠';
   return `<h3>🏷️ ${esc(G.storeName(S, st))} 售價</h3>
     <p class="hint">每家店分開定價。學生、住戶對價錢很敏感；高收入住戶不太在意。整體越便宜，來的人越多。</p>
     <div class="row">整體價格指數 <b>${Math.round(G.priceIndex(st) * 100)}%</b><button class="small" data-all="1">全部＝行情</button><button class="small" data-all="1.1">＋10%</button><button class="small" data-all="1.2">＋20%</button>${S.stores.length > 1 ? '<button class="small" id="copyPrice">套用到所有店</button>' : ''}</div>
     <table class="grid"><tr><th class="l">商品</th><th>進價</th><th>行情</th><th>售價</th><th>毛利</th><th></th></tr>
-    ${PRODUCTS.map(p => { const pr = st.prices[p.id]; const r = pr / p.ref; return `<tr class="${shown.has(p.id) ? '' : 'off'}"><td class="l">${p.name}</td><td>${p.cost}</td><td>${p.ref}</td>
-      <td><input type="number" data-price="${p.id}" value="${pr}" min="1" style="width:62px" aria-label="${p.name}售價"></td><td class="${pr - p.cost < p.cost * 0.15 ? 'neg' : ''}">${Math.round((pr - p.cost) / pr * 100)}%</td><td>${face(r)}</td></tr>`; }).join('')}</table>`;
+    ${PRODUCTS.map(p => priceRow(st, p, shown.has(p.id))).join('')}</table>`;
 }
 
 // 員工
@@ -325,11 +371,14 @@ function staffCard(p, extra = '') {
     時薪 ${extra ? `期望 $${p.expect}` : `<input type="number" data-wage="${p.id}" value="${p.wage}" min="${MIN_WAGE}" style="width:60px" aria-label="時薪"> <span class="hint">期望 $${p.expect}</span>`}
     ${extra || `<div class="row">${['sta', 'spd', 'fri', 'care'].map(k => `<button class="small" data-train="${p.id}" data-k="${k}" ${p.trained === S.day || p[k] >= 5 ? 'disabled' : ''}>${{ sta: '體力', spd: '速度', fri: '親和', care: '細心' }[k]}+1 ${G.fmt(G.trainCost(p, k) / 1000)}k</button>`).join('')}<button class="small" data-bonus="${p.id}">發獎金 5k</button><button class="small danger" data-fire="${p.id}">解雇</button></div>`}</div>`;
 }
+function shiftCard(st, ids, i) {
+  return `<div><b>${SHIFTS[i].name}</b> <span class="hint">${String(SHIFTS[i].from).padStart(2, '0')}–${String(SHIFTS[i].to % 24).padStart(2, '0')}</span><br>${ids.map(id => S.staff.find(p => p.id === id)).filter(Boolean).map(p => `<button class="small" data-unshift="${i}" data-p="${p.id}" title="移出這班">${esc(p.name)} ✕</button>`).join(' ') || '<span class="neg">沒人（會關店）</span>'}
+    <br><select data-shift="${i}" aria-label="${SHIFTS[i].name}加人"><option value="">＋ 加人</option>${S.staff.filter(p => !ids.includes(p.id)).map(p => { const o = G.staffStore(S, p.id); return `<option value="${p.id}" ${o && o !== st ? 'disabled' : ''}>${esc(p.name)} 速${p.spd}體${p.sta}${o && o !== st ? '（別家）' : ''}</option>`; }).join('')}</select>
+    ${st.last ? `<div class="hint">上次 ${st.last.shiftCust[i]} 位客人</div>` : ''}</div>`;
+}
 function staffPanel() {
   const st = store();
-  const sh = st.schedule.map((ids, i) => `<div><b>${SHIFTS[i].name}</b> <span class="hint">${String(SHIFTS[i].from).padStart(2, '0')}–${String(SHIFTS[i].to % 24).padStart(2, '0')}</span><br>${ids.map(id => S.staff.find(p => p.id === id)).filter(Boolean).map(p => `<button class="small" data-unshift="${i}" data-p="${p.id}" title="移出這班">${esc(p.name)} ✕</button>`).join(' ') || '<span class="neg">沒人（會關店）</span>'}
-    <br><select data-shift="${i}" aria-label="${SHIFTS[i].name}加人"><option value="">＋ 加人</option>${S.staff.filter(p => !ids.includes(p.id)).map(p => { const o = G.staffStore(S, p.id); return `<option value="${p.id}" ${o && o !== st ? 'disabled' : ''}>${esc(p.name)} 速${p.spd}體${p.sta}${o && o !== st ? '（別家）' : ''}</option>`; }).join('')}</select>
-    ${st.last ? `<div class="hint">上次 ${st.last.shiftCust[i]} 位客人</div>` : ''}</div>`).join('');
+  const sh = st.schedule.map((ids, i) => shiftCard(st, ids, i)).join('');
   return `<h3>👥 ${esc(G.storeName(S, st))} 排班</h3>
     <div class="shiftgrid">${sh}</div>
     <p class="hint">一班最多 3 人；人數決定能開幾台收銀機，也決定補貨速度。同一個人排兩班會很累、心情大跌。心情太差、薪水低於期望，或被對手挖角，店員都可能離職。</p>
@@ -339,24 +388,36 @@ function staffPanel() {
 }
 
 // 報表
-function reportPanel() {
-  const st = store(); const R = st.last; const L = S.ledger;
+function ledgerBox() {
+  const L = S.ledger;
   const rent = S.stores.reduce((a, x) => a + G.lotById(S, x.lotId).rent, 0);
   const est = L.rev - L.cogs - L.wages - L.spoil - L.train - L.other - rent;
-  const H = S.history.slice(-18); const mx = Math.max(1, ...H.map(h => Math.abs(h.profit)));
   return `<h3>📒 本月到目前（第 ${S.week} 週）</h3>
-    <div class="kv"><div>營業額</div><div>${money(L.rev)}</div><div>商品成本</div><div>-${money(L.cogs)}</div><div>薪水</div><div>-${money(L.wages)}</div><div>報廢</div><div>-${money(L.spoil)}</div><div>訓練與其他</div><div>-${money(L.train + L.other)}</div><div>房租（月底）</div><div>-${money(rent)}</div><div><b>預估本月</b></div><div><b class="${est < 0 ? 'neg' : 'pos'}">${money(est)}</b></div></div>
-    ${H.length ? `<div class="chart">${H.map(h => `<div title="${h.label} ${money(h.profit)}" style="height:${Math.abs(h.profit) / mx * 100}%;background:${h.profit < 0 ? '#e2604a' : '#6cc04a'}"></div>`).join('')}</div><div class="hint">每月盈虧</div>` : ''}
-    ${R ? `<h4>${esc(G.storeName(S, st))} 上次營業（一天）</h4>
+    <div class="kv"><div>營業額</div><div>${money(L.rev)}</div><div>商品成本</div><div>-${money(L.cogs)}</div><div>薪水</div><div>-${money(L.wages)}</div><div>報廢</div><div>-${money(L.spoil)}</div><div>訓練與其他</div><div>-${money(L.train + L.other)}</div><div>房租（月底）</div><div>-${money(rent)}</div><div><b>預估本月</b></div><div><b class="${est < 0 ? 'neg' : 'pos'}">${money(est)}</b></div></div>`;
+}
+function profitChart() {
+  const H = S.history.slice(-18); if (!H.length) return '';
+  const mx = Math.max(1, ...H.map(h => Math.abs(h.profit)));
+  return `<div class="chart">${H.map(h => `<div title="${h.label} ${money(h.profit)}" style="height:${Math.abs(h.profit) / mx * 100}%;background:${h.profit < 0 ? '#e2604a' : '#6cc04a'}"></div>`).join('')}</div><div class="hint">每月盈虧</div>`;
+}
+function lastDayBox(st) {
+  const R = st.last; if (!R) return '<p class="hint">還沒營業過。</p>';
+  return `<h4>${esc(G.storeName(S, st))} 上次營業（一天）</h4>
     <div class="kv"><div>來客</div><div>${R.cust}（關店流失 ${R.closed}）</div><div>結帳人數</div><div>${R.served}</div><div>營收</div><div>${money(R.rev)}</div><div>客單價</div><div>${money(R.served ? R.rev / R.served : 0)}</div><div>順手買比例</div><div>${R.items ? Math.round(R.impulse / R.items * 100) : 0}%</div><div>平均排隊</div><div>${R.waits ? (R.waitSum / R.waits).toFixed(1) : 0} 分</div><div>口碑</div><div>${st.rep.toFixed(0)}（${R.repDelta >= 0 ? '+' : ''}${R.repDelta.toFixed(1)}）</div></div>
     <h4>客人反應</h4>${Object.entries(R.mood).map(([k, v]) => `<span class="tag">${MOOD[k]} ${v}</span>`).join('')}
     <h4>客群</h4>${Object.entries(R.byType).map(([k, v]) => `<span class="tag" style="border-color:${CUSTOMER_TYPES[k].color}">${CUSTOMER_TYPES[k].name} ${v}</span>`).join('')}
-    ${Object.keys(R.notSold).length ? `<h4>客人想買但你沒賣</h4><div>${Object.entries(R.notSold).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([k, v]) => `<span class="tag">${PROD[k].name} ${v}</span>`).join('')}</div>` : ''}` : '<p class="hint">還沒營業過。</p>'}
+    ${Object.keys(R.notSold).length ? `<h4>客人想買但你沒賣</h4><div>${Object.entries(R.notSold).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([k, v]) => `<span class="tag">${PROD[k].name} ${v}</span>`).join('')}</div>` : ''}`;
+}
+function reportPanel() {
+  return `${ledgerBox()}
+    ${profitChart()}
+    ${lastDayBox(store())}
     <h4>事件</h4><div class="hint" style="line-height:1.7">${S.log.slice(0, 20).map(esc).join('<br>') || '—'}</div>`;
 }
 
-function bindSide(b) {
-  const st = store();
+// 各面板的按鈕；沒顯示的面板自然選不到東西
+function bindSide(b) { const st = store(); bindFixture(b, st); bindStock(b); bindPrice(b, st); bindStaff(b, st); }
+function bindFixture(b, st) {
   b.querySelectorAll('[data-slot]').forEach(s => s.onchange = () => { G.setSlot(S, st, ui.fix, +s.dataset.slot, s.value); save(); redrawStore(); refresh(); });
   b.querySelectorAll('[data-fix]').forEach(x => x.onclick = () => { ui.fix = x.dataset.fix; redrawStore(); refresh(); });
   b.querySelectorAll('[data-fx]').forEach(x => x.onclick = () => {
@@ -367,12 +428,18 @@ function bindSide(b) {
     if (a === 'sell') { G.sellFixture(S, st, f.id); ui.fix = null; save(); redrawStore(); refresh(); }
     if (a === 'close') { ui.fix = null; redrawStore(); refresh(); }
   });
+}
+function bindStock(b) {
   b.querySelectorAll('[data-buy]').forEach(x => x.onclick = () => act(G.buy(S, x.dataset.buy, +x.dataset.q)));
   if ($('#auto')) $('#auto').onclick = () => { const r = G.autoBuy(S); act(r.msg, r.spent ? `🚚 進貨花了 ${money(r.spent)}` : '目前不用補貨'); };
   if ($('#whup')) $('#whup').onclick = () => act(G.upgradeWarehouse(S), '倉庫擴建完成');
+}
+function bindPrice(b, st) {
   b.querySelectorAll('[data-price]').forEach(i => i.onchange = () => { const p = PROD[i.dataset.price]; st.prices[p.id] = G.clamp(Math.round(+i.value || p.ref), 1, p.ref * 3); act(); });
   b.querySelectorAll('[data-all]').forEach(x => x.onclick = () => { PRODUCTS.forEach(p => st.prices[p.id] = Math.round(p.ref * +x.dataset.all)); act(); });
   if ($('#copyPrice')) $('#copyPrice').onclick = () => { S.stores.forEach(o => o.prices = { ...st.prices }); act(null, '已套用到所有店'); };
+}
+function bindStaff(b, st) {
   b.querySelectorAll('[data-shift]').forEach(s => s.onchange = () => { if (s.value) act(G.toggleShift(S, st, +s.dataset.shift, s.value)); });
   b.querySelectorAll('[data-unshift]').forEach(x => x.onclick = () => act(G.toggleShift(S, st, +x.dataset.unshift, x.dataset.p)));
   b.querySelectorAll('[data-wage]').forEach(i => i.onchange = () => { const p = S.staff.find(q => q.id === i.dataset.wage); p.wage = Math.max(MIN_WAGE, Math.round(+i.value || p.wage)); act(null, `${p.name} 時薪調成 $${p.wage}`); });
@@ -384,9 +451,8 @@ function bindSide(b) {
 }
 
 // ---------- 下方：營業 ----------
-function renderBottom() {
-  const el = $('#bottom');
-  if (!S.stores.length) { el.innerHTML = `<div class="info">👆 先在城市地圖上選一塊地開店。</div>`; return; }
+// 開門前的提醒
+function openingWarnings() {
   const warns = [];
   S.stores.forEach(st => {
     const chk = G.checkLayout(st); if (!chk.ok) warns.push(`${G.storeName(S, st).split('（')[0]}：${chk.problems[0]}`);
@@ -394,6 +460,12 @@ function renderBottom() {
     if (empty.length) warns.push(`${G.storeName(S, st).split('（')[0]}：${empty.join('、')}沒人`);
   });
   if (G.whUsed(S) === 0 && S.stores.every(st => st.fixtures.every(f => f.stock.every(n => !n)))) warns.push('倉庫是空的，記得進貨');
+  return warns;
+}
+function renderBottom() {
+  const el = $('#bottom');
+  if (!S.stores.length) { el.innerHTML = `<div class="info">👆 先在城市地圖上選一塊地開店。</div>`; return; }
+  const warns = openingWarnings();
   el.innerHTML = `<div class="clock" id="clock">06:00</div>
     <button class="primary go" id="go" ${ui.running || S.gameOver ? 'disabled' : ''}>${ui.running ? '營業中…' : '▶ 開始營業'}</button>
     <span>${[1, 3, 10].map(v => `<button class="small ${ui.speed === v ? 'on' : ''}" data-speed="${v}">${v}x</button>`).join(' ')} <button class="small" data-speed="skip">跳過</button></span>

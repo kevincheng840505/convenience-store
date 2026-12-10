@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from '../vendor/OrbitControls.js';
 import { FIXTURES, PROD, DISTRICTS, CUSTOMER_TYPES, CITY_MAP } from './data.js';
-import { footprint, accessCells, entryCells } from './sim.js';
+import { DIRS, fixtureSize, accessCells } from './grid.js';
 
 const TAU = Math.PI * 2;
 // 標了 shared 的材質／幾何／貼圖是整場共用的，清場時不能 dispose
@@ -82,60 +82,66 @@ export function makePerson({ shirt = '#4a8', skin = '#f6d3b0', hair = '#2b1d14',
 }
 
 // ---------- 陳列設備模型（本地座標：正面朝 +z，寬 F.w、深 F.d） ----------
-function fixtureModel(type, f) {
-  const F = FIXTURES[type]; const g = new THREE.Group();
-  const W = F.w - 0.08, D = F.d - 0.12, H = F.h;
-  const slots = []; // 每格商品擺放的位置 {x,y,z,w,h,d,cols,rows}
-  const base = matCache(F.color);
-  if (type === 'shelf') {
-    g.add(box(W, 0.08, D, matCache('#b48a5a'), 0, 0.04, 0));
-    g.add(box(W, H, 0.06, base, 0, H / 2, -D / 2 + 0.03));
-    g.add(box(0.05, H, D, base, -W / 2, H / 2, 0), box(0.05, H, D, base, W / 2, H / 2, 0));
-    [0.12, 0.75].forEach(y => g.add(box(W, 0.04, D, matCache('#d8bf92'), 0, y, 0)));
-    g.add(box(W, 0.04, D, matCache('#d8bf92'), 0, H - 0.02, 0));
-    slots.push({ x: -W / 4, y: 0.79, w: W / 2 - 0.1, h: 0.3 }, { x: W / 4, y: 0.79, w: W / 2 - 0.1, h: 0.3 }, { x: -W / 4, y: 0.16, w: W / 2 - 0.1, h: 0.3 }, { x: W / 4, y: 0.16, w: W / 2 - 0.1, h: 0.3 });
-  } else if (type === 'fridge') {
-    g.add(box(W, H, D, matCache('#e9f1f5'), 0, H / 2, -0.02));
-    g.add(box(W - 0.1, H - 0.25, 0.02, matCache('#bfe8ff', { transparent: true, opacity: 0.25, roughness: 0.1 }), 0, H / 2, D / 2 + 0.02));
-    g.add(box(W, 0.18, D + 0.02, matCache('#3f8f4a'), 0, H - 0.09, 0));
-    const inner = new THREE.PointLight('#dff4ff', 0.6, 1.6); inner.position.set(0, H - 0.4, 0.2); inner.visible = !lowQuality; g.add(inner);
-    [0.2, 0.95].forEach(y => g.add(box(W - 0.1, 0.03, D - 0.1, matCache('#cfd8dc'), 0, y, 0)));
-    slots.push({ x: -W / 4, y: 0.98, w: W / 2 - 0.15, h: 0.34 }, { x: W / 4, y: 0.98, w: W / 2 - 0.15, h: 0.34 }, { x: -W / 4, y: 0.23, w: W / 2 - 0.15, h: 0.34 }, { x: W / 4, y: 0.23, w: W / 2 - 0.15, h: 0.34 });
-  } else if (type === 'chiller') {
-    g.add(box(W, 0.5, D, matCache('#e8eeea'), 0, 0.25, 0));
-    g.add(box(W, H - 0.5, 0.1, base, 0, 0.5 + (H - 0.5) / 2, -D / 2 + 0.05));
-    g.add(box(W, 0.1, D * 0.6, matCache('#3f8f4a'), 0, H - 0.05, -D * 0.2));
-    g.add(box(W - 0.1, 0.03, D - 0.2, matCache('#dfe8e2'), 0, 0.92, -0.05));
-    const third = (W - 0.15) / 3;
-    [-1, 0, 1].forEach(i => slots.push({ x: i * third, y: 0.52, w: third - 0.08, h: 0.2, flat: true }));
-  } else if (type === 'freezer') {
-    g.add(box(W, H, D, matCache('#f2f6fa'), 0, H / 2, 0));
-    g.add(box(W - 0.1, 0.02, D - 0.1, matCache('#cdeeff', { transparent: true, opacity: 0.35, roughness: 0.05 }), 0, H + 0.01, 0));
-    slots.push({ x: -W / 4, y: H - 0.22, w: W / 2 - 0.12, h: 0.18, flat: true }, { x: W / 4, y: H - 0.22, w: W / 2 - 0.12, h: 0.18, flat: true });
-  } else if (type === 'hot') {
-    g.add(box(W, 0.9, D, matCache('#d9b48a'), 0, 0.45, 0));
-    g.add(box(W - 0.1, 0.28, D - 0.15, matCache('#ffe6c0', { transparent: true, opacity: 0.35 }), 0, 1.05, 0));
-    g.add(box(W, 0.06, D, matCache('#b8323a'), 0, 1.22, 0));
-    slots.push({ x: -0.2, y: 0.92, w: 0.34, h: 0.12, flat: true }, { x: 0.2, y: 0.92, w: 0.34, h: 0.12, flat: true });
-  } else if (type === 'rack') {
-    g.add(box(W, 0.06, D, matCache('#8a6a4a'), 0, 0.03, 0));
-    g.add(box(W, H, 0.05, base, 0, H / 2, -D / 2 + 0.05));
-    [0.3, 0.75, 1.2].forEach(y => g.add(box(W, 0.03, 0.18, matCache('#a08868'), 0, y, -D / 2 + 0.15)));
-    slots.push({ x: 0, y: 1.22, w: W - 0.15, h: 0.25, mag: true }, { x: 0, y: 0.77, w: W - 0.15, h: 0.25, mag: true }, { x: 0, y: 0.32, w: W - 0.15, h: 0.25, mag: true });
-  } else if (type === 'coffee') {
-    g.add(box(W, 0.9, D, matCache('#d9b48a'), 0, 0.45, 0));
-    g.add(box(0.5, 0.55, 0.45, matCache('#3a2a24'), 0, 1.18, -0.05));
-    g.add(box(0.18, 0.1, 0.12, matCache('#e0e0e0'), 0, 1.0, 0.2));
-    g.add(box(0.5, 0.08, 0.46, matCache('#c0392b'), 0, 1.48, -0.05));
-    slots.push({ x: 0.3, y: 0.9, w: 0.2, h: 0.12, flat: true });
-  } else if (type === 'counter') {
-    g.add(box(W, 1.0, D, matCache('#c08850'), 0, 0.5, 0));
-    g.add(box(W + 0.04, 0.06, D + 0.04, matCache('#8a5a2a'), 0, 1.02, 0));
-    g.add(box(0.35, 0.25, 0.3, matCache('#333'), -W / 4, 1.18, -0.05));
-    g.add(box(0.3, 0.18, 0.03, matCache('#7fe08a', { emissive: '#3a8a3a', emissiveIntensity: 0.6 }), -W / 4, 1.38, -0.1));
-    g.add(box(0.5, 0.05, 0.35, matCache('#efe6d6'), W / 4, 1.07, 0));
-  }
-  g.userData.slots = slots;
+// 每種設備一筆定義，傳入 { W, D, H, color }（實際寬、深、高與代表色）：
+//   parts：組成的方塊 [寬, 高, 深, 顏色, x, y, z, 材質參數?]
+//   slots：每格商品擺放的位置 { x, y, w, h, flat?, mag? }（flat＝平放兩排，mag＝書報直立）
+//   light：櫃內燈 [x, y, z]
+const GREEN = '#3f8f4a', WOOD = '#d9b48a', BOARD = '#d8bf92';
+// 上下兩層、左右各一格
+const twoTier = (W, pad, yHigh, yLow, h) => [[-W / 4, yHigh], [W / 4, yHigh], [-W / 4, yLow], [W / 4, yLow]].map(([x, y]) => ({ x, y, w: W / 2 - pad, h }));
+const FIXTURE_MODELS = {
+  shelf: {
+    parts: ({ W, D, H, color }) => [
+      [W, 0.08, D, '#b48a5a', 0, 0.04, 0], [W, H, 0.06, color, 0, H / 2, -D / 2 + 0.03],
+      [0.05, H, D, color, -W / 2, H / 2, 0], [0.05, H, D, color, W / 2, H / 2, 0],
+      ...[0.12, 0.75, H - 0.02].map(y => [W, 0.04, D, BOARD, 0, y, 0]),
+    ],
+    slots: ({ W }) => twoTier(W, 0.1, 0.79, 0.16, 0.3),
+  },
+  fridge: {
+    parts: ({ W, D, H }) => [
+      [W, H, D, '#e9f1f5', 0, H / 2, -0.02], [W - 0.1, H - 0.25, 0.02, '#bfe8ff', 0, H / 2, D / 2 + 0.02, { transparent: true, opacity: 0.25, roughness: 0.1 }],
+      [W, 0.18, D + 0.02, GREEN, 0, H - 0.09, 0], ...[0.2, 0.95].map(y => [W - 0.1, 0.03, D - 0.1, '#cfd8dc', 0, y, 0]),
+    ],
+    slots: ({ W }) => twoTier(W, 0.15, 0.98, 0.23, 0.34),
+    light: ({ H }) => [0, H - 0.4, 0.2],
+  },
+  chiller: {
+    parts: ({ W, D, H, color }) => [
+      [W, 0.5, D, '#e8eeea', 0, 0.25, 0], [W, H - 0.5, 0.1, color, 0, 0.5 + (H - 0.5) / 2, -D / 2 + 0.05],
+      [W, 0.1, D * 0.6, GREEN, 0, H - 0.05, -D * 0.2], [W - 0.1, 0.03, D - 0.2, '#dfe8e2', 0, 0.92, -0.05],
+    ],
+    slots: ({ W }) => { const third = (W - 0.15) / 3; return [-1, 0, 1].map(i => ({ x: i * third, y: 0.52, w: third - 0.08, h: 0.2, flat: true })); },
+  },
+  freezer: {
+    parts: ({ W, D, H }) => [[W, H, D, '#f2f6fa', 0, H / 2, 0], [W - 0.1, 0.02, D - 0.1, '#cdeeff', 0, H + 0.01, 0, { transparent: true, opacity: 0.35, roughness: 0.05 }]],
+    slots: ({ W, H }) => [-W / 4, W / 4].map(x => ({ x, y: H - 0.22, w: W / 2 - 0.12, h: 0.18, flat: true })),
+  },
+  hot: {
+    parts: ({ W, D }) => [[W, 0.9, D, WOOD, 0, 0.45, 0], [W - 0.1, 0.28, D - 0.15, '#ffe6c0', 0, 1.05, 0, { transparent: true, opacity: 0.35 }], [W, 0.06, D, '#b8323a', 0, 1.22, 0]],
+    slots: () => [-0.2, 0.2].map(x => ({ x, y: 0.92, w: 0.34, h: 0.12, flat: true })),
+  },
+  rack: {
+    parts: ({ W, D, H, color }) => [[W, 0.06, D, '#8a6a4a', 0, 0.03, 0], [W, H, 0.05, color, 0, H / 2, -D / 2 + 0.05], ...[0.3, 0.75, 1.2].map(y => [W, 0.03, 0.18, '#a08868', 0, y, -D / 2 + 0.15])],
+    slots: ({ W }) => [1.22, 0.77, 0.32].map(y => ({ x: 0, y, w: W - 0.15, h: 0.25, mag: true })),
+  },
+  coffee: {
+    parts: ({ W, D }) => [[W, 0.9, D, WOOD, 0, 0.45, 0], [0.5, 0.55, 0.45, '#3a2a24', 0, 1.18, -0.05], [0.18, 0.1, 0.12, '#e0e0e0', 0, 1.0, 0.2], [0.5, 0.08, 0.46, '#c0392b', 0, 1.48, -0.05]],
+    slots: () => [{ x: 0.3, y: 0.9, w: 0.2, h: 0.12, flat: true }],
+  },
+  counter: {
+    parts: ({ W, D }) => [
+      [W, 1.0, D, '#c08850', 0, 0.5, 0], [W + 0.04, 0.06, D + 0.04, '#8a5a2a', 0, 1.02, 0], [0.35, 0.25, 0.3, '#333', -W / 4, 1.18, -0.05],
+      [0.3, 0.18, 0.03, '#7fe08a', -W / 4, 1.38, -0.1, { emissive: '#3a8a3a', emissiveIntensity: 0.6 }], [0.5, 0.05, 0.35, '#efe6d6', W / 4, 1.07, 0],
+    ],
+  },
+};
+function fixtureModel(type) {
+  const F = FIXTURES[type], def = FIXTURE_MODELS[type]; const g = new THREE.Group();
+  const size = { W: F.w - 0.08, D: F.d - 0.12, H: F.h, color: F.color };
+  def.parts(size).forEach(([w, h, d, color, x, y, z, extra]) => g.add(box(w, h, d, matCache(color, extra), x, y, z)));
+  if (def.light) { const lamp = new THREE.PointLight('#dff4ff', 0.6, 1.6); lamp.position.set(...def.light(size)); lamp.visible = !lowQuality; g.add(lamp); }
+  g.userData.slots = def.slots ? def.slots(size) : [];
   return g;
 }
 
@@ -167,9 +173,7 @@ function fillSlotMeshes(g, f) {
 }
 
 function fixtureWorldPos(f) {
-  const cells = footprint(f);
-  const xs = cells.map(c => c[0]), zs = cells.map(c => c[1]);
-  return { x: (Math.min(...xs) + Math.max(...xs) + 1) / 2, z: (Math.min(...zs) + Math.max(...zs) + 1) / 2 };
+  const [fw, fd] = fixtureSize(f); return { x: f.x + fw / 2, z: f.z + fd / 2 };
 }
 const rotY = (rot) => [0, Math.PI / 2, Math.PI, -Math.PI / 2][rot];
 
@@ -379,7 +383,7 @@ export class World {
     const st = this.store; clearLayer(this.fixLayer); this.fixGroups.clear(); this.wake();
     const badSet = new Set(bad);
     st.fixtures.forEach(f => {
-      const g = fixtureModel(f.type, f); const p = fixtureWorldPos(f);
+      const g = fixtureModel(f.type); const p = fixtureWorldPos(f);
       g.position.set(p.x, 0, p.z); g.rotation.y = rotY(f.rot);
       g.traverse(o => { o.userData.fid = f.id; });
       fillSlotMeshes(g, f); g.traverse(o => { o.userData.fid = f.id; });
@@ -410,7 +414,7 @@ export class World {
     const list = [];
     team.forEach((p, i) => {
       if (i < counters.length) {
-        const c = counters[i]; const pos = fixtureWorldPos(c); const [dx, dz] = [[0, 1], [1, 0], [0, -1], [-1, 0]][c.rot];
+        const c = counters[i]; const pos = fixtureWorldPos(c); const [dx, dz] = DIRS[c.rot];
         list.push({ ...p, at: [pos.x - dx * 0.85, pos.z - dz * 0.85], face: rotY(c.rot) });
       } else {
         const others = st.fixtures.filter(f => !FIXTURES[f.type].isCounter); const f = others[(i * 3) % Math.max(1, others.length)];
@@ -434,7 +438,7 @@ export class World {
     this.tool = tool;
     if (this.ghost) { this.root.remove(this.ghost); disposeTree(this.ghost); this.ghost = null; this.wake(); }
     if (tool && (tool.kind === 'place' || tool.kind === 'move')) {
-      const g = fixtureModel(tool.type, {}); g.traverse(o => { if (o.material) { o.material = o.material.clone(); o.material.userData = {}; o.material.transparent = true; o.material.opacity = 0.55; } });
+      const g = fixtureModel(tool.type); g.traverse(o => { if (o.material) { o.material = o.material.clone(); o.material.userData = {}; o.material.transparent = true; o.material.opacity = 0.55; } });
       g.visible = false; this.ghost = g; this.root.add(g); this._showGhost();
     }
   }
@@ -449,8 +453,7 @@ export class World {
   _moveGhost(e) {
     if (this.mode !== 'store' || !this.ghost || !this.tool) return false;
     const c = this._cellAt(e); if (!c) return false;
-    const F = FIXTURES[this.tool.type]; const odd = this.tool.rot % 2;
-    const fw = odd ? F.d : F.w, fd = odd ? F.w : F.d;
+    const [fw, fd] = fixtureSize(this.tool);
     const x = Math.round(c.px - fw / 2), z = Math.round(c.pz - fd / 2);
     this.tool.x = x; this.tool.z = z; this._showGhost(); return true;
   }
@@ -498,7 +501,7 @@ export class World {
     this.agentLayer.clear(); this.wake();
     const look = (c) => { const T = CUSTOMER_TYPES[c.type]; return { shirt: T.color, hair: ['#2b1d14', '#1a1a1a', '#6b3f22', '#b9813a', '#9a9a9a'][Math.floor(c.t0 * 7) % 5], skin: ['#f6d3b0', '#efc39b', '#e2ae84'][Math.floor(c.t0 * 13) % 3], female: Math.floor(c.t0 * 3) % 2 === 0 }; };
     const counters = st.fixtures.filter(f => FIXTURES[f.type].isCounter);
-    const qDir = counters.map(c => [[0, 1], [1, 0], [0, -1], [-1, 0]][c.rot]);
+    const qDir = counters.map(c => DIRS[c.rot]);
     let t = 0, last = performance.now(), shift = -1, snapI = 0;
     const active = new Map();
     const lerpPath = (path, tt) => {
@@ -566,9 +569,4 @@ export class World {
   }
 }
 
-export function heatFromReplay(replay, depth = 99) {
-  const counts = {};
-  replay.customers.forEach(c => { [...c.path, ...(c.leave || [])].forEach(p => { if (Number.isInteger(p[1]) && Number.isInteger(p[2]) && p[2] < depth && p[1] >= 0) { const k = p[1] + ',' + p[2]; counts[k] = (counts[k] || 0) + 1; } }); });
-  return counts;
-}
-export { entryCells };
+export { heatFromReplay, entryCells } from './grid.js';
