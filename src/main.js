@@ -2,8 +2,8 @@
 import * as G from './sim.js';
 import { CUSTOMER_TYPES, PRODUCTS, PROD, FIXTURES, CAT_NAMES, DISTRICTS, TRAITS, SHIFTS, MIN_WAGE, WEATHER, DIFFICULTY, RIVAL_NAME, TIER_MULT } from './data.js';
 import { World, heatFromReplay } from './render3d.js';
+import { SAVE_KEY, serialize, parseSave, loadSave, corruptKeys } from './save.js';
 
-const SAVE = 'xiangkou-3d-save-v2';
 const QUALITY = 'xiangkou-3d-quality';
 let S = null;
 const ui = { view: 'city', sel: 0, lot: null, tab: 'fixture', tool: null, fix: null, running: false, speed: 1, heat: false, diff: 'mom', replays: {}, sheet: false, mobile: false };
@@ -14,8 +14,13 @@ const pips = (n) => Array.from({ length: 5 }, (_, i) => `<span class="pip ${i < 
 const stars = (n) => '★'.repeat(n) + '☆'.repeat(5 - n);
 const MOOD = { happy: '😄 很滿意', ok: '🙂 還可以', pricey: '💸 嫌貴', out: '😞 缺貨', angry: '💢 排太久', none: '😐 沒想要的' };
 
-function save() { try { localStorage.setItem(SAVE, JSON.stringify(S)); } catch (e) { /* 沒有 localStorage 也能玩 */ } }
-function load() { try { const t = localStorage.getItem(SAVE); return t ? JSON.parse(t) : null; } catch (e) { return null; } }
+function save() { try { localStorage.setItem(SAVE_KEY, serialize(S)); } catch (e) { /* 沒有 localStorage 也能玩 */ } }
+function load() { try { return loadSave(localStorage); } catch (e) { return { status: 'none' }; } }
+function corruptList() { try { return corruptKeys(localStorage); } catch (e) { return []; } }
+function download(name, text) {
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' })); a.download = name;
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
 function toast(m) { const d = document.createElement('div'); d.className = 'toast'; d.textContent = m; document.body.appendChild(d); setTimeout(() => { d.style.opacity = 0; setTimeout(() => d.remove(), 350); }, 1900); }
 function act(err, ok) { if (err) toast('⚠️ ' + err); else if (ok) toast(ok); refresh(); save(); }
 const store = () => S.stores[ui.sel] || S.stores[0];
@@ -106,13 +111,15 @@ function redrawStore() {
 
 // ================= 標題 =================
 function title() {
-  const has = load();
+  const saved = load(); const has = saved.state || null; const bad = corruptList();
   $('#modal').innerHTML = `<div class="win"><div class="title">歡迎</div><div class="body titlebox">
     <h1>巷口便利王</h1>
     <p>選地段、自己擺貨架、挑店員、跟${RIVAL_NAME}拚生意。<br>每個營業日代表一週，四週一個月；<b>連續兩個月虧損就破產</b>。</p>
     <div class="row" style="justify-content:center"><label for="brand">連鎖店名稱</label> <input id="brand" maxlength="8" value="晴天便利" style="font-size:16px;width:10em"></div>
     <div class="diffs">${Object.entries(DIFFICULTY).map(([k, d]) => `<button data-d="${k}" class="${k === ui.diff ? 'on' : ''}">${d.name}<br><small>起始資金 ${G.fmt(d.cash)}</small></button>`).join('')}</div>
     <p class="hint">${TOUCH ? '單指拖曳旋轉視角，雙指捏合縮放、拖曳平移。擺貨架時先點地板預覽，再按「✔ 放這裡」。' : '滑鼠左鍵拖曳旋轉、右鍵拖曳平移、滾輪縮放。擺設時按 R 旋轉。'}</p>
+    ${saved.status === 'corrupt' ? `<p class="neg">⚠ 上次的存檔讀不出來：${esc(saved.error)}。${saved.backedUp ? '損毀的檔案已經保留備份，可以放心開新遊戲。' : '<b>備份失敗，開新遊戲會蓋掉它，請先下載損毀檔。</b>'}</p>` : ''}
+    <div class="row" style="justify-content:center">${has ? '<button class="small" id="export">匯出存檔</button>' : ''}<button class="small" id="import">匯入存檔</button><input type="file" id="importFile" accept=".json,application/json" hidden>${saved.status === 'corrupt' || bad.length ? '<button class="small" id="getBad">下載損毀檔</button>' : ''}</div>
   </div><div class="foot">${has ? '<button id="cont">繼續上次</button>' : ''}<button class="primary" id="new">開新遊戲</button></div></div>`;
   $('#modal').classList.add('show');
   document.querySelectorAll('.diffs button').forEach(b => b.onclick = () => { ui.diff = b.dataset.d; document.querySelectorAll('.diffs button').forEach(x => x.classList.toggle('on', x === b)); });
@@ -121,7 +128,17 @@ function title() {
     $('#modal').classList.remove('show'); save(); showCity();
     modal('阿福伯', `<p>少年仔，我是在這城裡住了四十年的<b>阿福伯</b>。</p><p>先在地圖上<b>點一塊地</b>，我幫你看看那裡是什麼樣的客人。工地旁、學區、商辦區、高級住宅區、郊區……客人完全不一樣喔！</p><p class="hint">藍色招牌的是${RIVAL_NAME}，別開在它隔壁。</p>`);
   };
-  if (has) $('#cont').onclick = () => { S = has; $('#modal').classList.remove('show'); ui.sel = 0; S.stores.length ? showStore() : showCity(); };
+  if (has) { $('#cont').onclick = () => resume(has); $('#export').onclick = () => download(`巷口便利王-${has.year}年${has.month}月第${has.week}週.json`, serialize(has)); }
+  if ($('#getBad')) $('#getBad').onclick = () => download('巷口便利王-損毀存檔.json', saved.status === 'corrupt' ? saved.raw : localStorage.getItem(bad[bad.length - 1]));
+  $('#import').onclick = () => $('#importFile').click();
+  $('#importFile').onchange = (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) importSave(f, !!has); };
+}
+function resume(state) { S = state; $('#modal').classList.remove('show'); ui.sel = 0; ui.lot = null; ui.fix = null; ui.replays = {}; S.stores.length ? showStore() : showCity(); }
+async function importSave(file, overwrite) {
+  let r; try { r = parseSave(await file.text()); } catch (e) { r = { ok: false, error: '檔案讀不出來' }; }
+  if (!r.ok) { toast('⚠️ 匯入失敗：' + r.error); return; } // 匯入失敗不影響原本的進度
+  if (overwrite && await modal('匯入存檔', `要用「${esc(r.state.brand)}」（${G.dateText(r.state)}）取代目前的進度嗎？`, [{ t: '取消' }, { t: '取代', primary: true }]) !== 1) return title();
+  resume(r.state); save(); toast('存檔匯入完成');
 }
 
 // ================= 主介面 =================
@@ -417,7 +434,7 @@ async function startDay() {
   if (month) await monthReport(month);
   if (S.gameOver) {
     await modal('破產了……', `<p style="font-size:17px">${esc(S.brand)} 撐了 ${S.history.length} 個月，最多開到 ${Math.max(1, ...S.history.map(h => h.stores))} 家店。</p><p>下次一定更好！</p>`, [{ t: '再來一次', primary: true }]);
-    try { localStorage.removeItem(SAVE); } catch (e) { /* 忽略 */ }
+    try { localStorage.removeItem(SAVE_KEY); } catch (e) { /* 忽略 */ }
     return title();
   }
   refresh();

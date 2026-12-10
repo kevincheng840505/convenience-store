@@ -3,6 +3,7 @@ import {
   CUSTOMER_TYPES, PRODUCTS, PROD, FIXTURES, TIER_MULT, DISTRICTS, CITY_MAP, CITY_KEY, STREETS,
   SURNAMES, GIVEN, TRAITS, SHIFTS, MIN_WAGE, WEATHER, FESTIVALS, DIFFICULTY, RIVAL_NAME, OPEN_COST,
 } from './data.js';
+import { SAVE_VERSION } from './save.js';
 
 // ---------- 亂數 ----------
 let rand = Math.random;
@@ -20,8 +21,8 @@ function weighted(entries) { // [[key, w], ...]
   let r = rand() * t; for (const e of entries) { if ((r -= e[1]) <= 0) return e[0]; }
   return entries[entries.length - 1][0];
 }
-let uid = 1;
-const newId = (p) => p + Date.now().toString(36).slice(-4) + (uid++);
+// 編號由遊戲狀態的 seq 發放並跟著存檔走，重新整理後也不會撞號
+const newId = (s, p) => `${p}-${s.seq++}`;
 
 // 最小堆積：每個元素只會在裡面一份（at＝位置），排序鍵變小後再 put 一次就會往上浮
 function makeHeap(cmp) {
@@ -76,7 +77,7 @@ export const openCost = (s, lot) => OPEN_COST + lot.rent * 2;
 export function newGame(brand, diffKey = 'mom') {
   const d = DIFFICULTY[diffKey] || DIFFICULTY.mom;
   const s = {
-    v: 2, brand: brand || '晴天便利', diff: diffKey, cash: d.cash,
+    v: SAVE_VERSION, brand: brand || '晴天便利', diff: diffKey, cash: d.cash,
     year: 1, month: 1, week: 1, day: 0,
     lots: makeCity(), stores: [], staff: [], candidates: [],
     warehouse: Object.fromEntries(PRODUCTS.map(p => [p.id, 0])), whCap: 6000,
@@ -85,7 +86,7 @@ export function newGame(brand, diffKey = 'mom') {
   };
   const free = s.lots.slice().sort(() => rand() - 0.5);
   for (let i = 0; i < d.rivalStart; i++) s.rival.stores.push({ lotId: free[i].id, rep: 55, price: rnd(0.98, 1.06), weak: 0 });
-  s.candidates = Array.from({ length: 8 }, () => newStaff());
+  s.candidates = Array.from({ length: 8 }, () => newStaff(s));
   s.weather = rollWeather(s.month);
   return s;
 }
@@ -103,7 +104,7 @@ export function openStore(s, lotId) {
   s.cash -= cost;
   const prices = Object.fromEntries(PRODUCTS.map(p => [p.id, p.ref]));
   const st = {
-    id: newId('st'), lotId, w: lot.w, d: lot.d, door: Math.floor(lot.w / 2) - 1, rep: 50,
+    id: newId(s, 'st'), lotId, w: lot.w, d: lot.d, door: Math.floor(lot.w / 2) - 1, rep: 50,
     fixtures: [], prices, schedule: [[], [], []], last: null, opened: s.day, idx: s.stores.length,
   };
   s.stores.push(st);
@@ -165,7 +166,7 @@ export function placeFixture(s, st, type, x, z, rot, free = false) {
     const p = cands.find(c => !shown.has(c.id) && !slots.includes(c.id)) || cands[i % Math.max(1, cands.length)];
     slots.push(p ? p.id : null);
   }
-  const f = { id: newId('f'), type, x, z, rot, slots, stock: slots.map(() => 0) };
+  const f = { id: newId(s, 'f'), type, x, z, rot, slots, stock: slots.map(() => 0) };
   st.fixtures.push(f);
   return null;
 }
@@ -293,9 +294,9 @@ export function applyTemplate(s, st) {
 }
 
 // ---------- 員工 ----------
-export function newStaff(q = 0) {
+export function newStaff(s, q = 0) {
   const st = () => clamp(rint(1, 3) + (rand() < 0.15 + q * 0.2 ? 1 : 0) + q, 1, 5);
-  const p = { id: newId('p'), name: pick(SURNAMES) + pick(GIVEN), sta: st(), spd: st(), fri: st(), care: st(), mood: rint(55, 75), days: 0, trained: -1 };
+  const p = { id: newId(s, 'p'), name: pick(SURNAMES) + pick(GIVEN), sta: st(), spd: st(), fri: st(), care: st(), mood: rint(55, 75), days: 0, trained: -1 };
   p.trait = rand() < 0.75 ? pick(Object.keys(TRAITS)) : null;
   const sum = p.sta + p.spd + p.fri + p.care;
   p.expect = Math.max(MIN_WAGE, Math.round(MIN_WAGE + (sum - 6) * 9 + rnd(0, 18) - (p.trait === 'student' ? 14 : 0)));
@@ -342,7 +343,7 @@ export function jobAd(s) {
   if (s.cash < 8000) return '資金不足';
   if (s.candidates.length >= 14) return '應徵者已經夠多了';
   s.cash -= 8000; s.ledger.other += 8000;
-  for (let i = 0; i < 4; i++) s.candidates.push(newStaff(rand() < 0.25 ? 1 : 0));
+  for (let i = 0; i < 4; i++) s.candidates.push(newStaff(s, rand() < 0.25 ? 1 : 0));
   return null;
 }
 
@@ -750,7 +751,7 @@ function endMonth(s) {
   else if (s.lossStreak === 1) rep.events.push('⚠️ 本月虧損！下個月再虧就會破產。');
   s.ledger = blankLedger();
   const keep = s.candidates.slice(0, 2);
-  s.candidates = [...keep, ...Array.from({ length: 4 + s.stores.length }, (_, i) => newStaff(i === 0 && s.stores.length > 2 ? 1 : 0))].slice(0, 12);
+  s.candidates = [...keep, ...Array.from({ length: 4 + s.stores.length }, (_, i) => newStaff(s, i === 0 && s.stores.length > 2 ? 1 : 0))].slice(0, 12);
   rivalMonthly(s, rep);
   if (!s.won && s.stores.length >= 6 && s.cash >= 5000000) { s.won = true; rep.events.push('🏆 6 家店、現金 500 萬，你成了巷口便利王！可以繼續玩。'); }
   return rep;
