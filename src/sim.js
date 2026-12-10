@@ -23,6 +23,22 @@ function weighted(entries) { // [[key, w], ...]
 let uid = 1;
 const newId = (p) => p + Date.now().toString(36).slice(-4) + (uid++);
 
+// 最小堆積：每個元素只會在裡面一份（at＝位置），排序鍵變小後再 put 一次就會往上浮
+function makeHeap(cmp) {
+  const h = [];
+  const set = (i, x) => { h[i] = x; x.at = i; };
+  const up = (i) => { const x = h[i]; while (i > 0) { const p = (i - 1) >> 1; if (cmp(x, h[p]) >= 0) break; set(i, h[p]); i = p; } set(i, x); };
+  const down = (i) => {
+    const x = h[i];
+    for (;;) { let c = 2 * i + 1; if (c >= h.length) break; if (c + 1 < h.length && cmp(h[c + 1], h[c]) < 0) c++; if (cmp(h[c], x) >= 0) break; set(i, h[c]); i = c; }
+    set(i, x);
+  };
+  return {
+    put(x) { if (x.at < 0) { h.push(x); x.at = h.length - 1; } up(x.at); },
+    pop() { if (!h.length) return null; const top = h[0], last = h.pop(); top.at = -1; if (h.length) { h[0] = last; down(0); } return top; },
+  };
+}
+
 // ---------- 城市 ----------
 export function makeCity() {
   const lots = [];
@@ -194,6 +210,36 @@ function pathFrom(b, from, to) {
   return out.reverse();
 }
 
+// 店面動線快取：擺設沒變就沿用同一份 BFS 結果（不會進存檔）
+const NAV = new WeakMap();
+const layoutSig = (st) => `${st.w}x${st.d}/${st.door}|` + st.fixtures.map(f => `${f.id}:${f.type}:${f.x},${f.z},${f.rot}`).join(';');
+export function navOf(st) {
+  const sig = layoutSig(st); const hit = NAV.get(st);
+  if (hit && hit.sig === sig) return hit.nav;
+  const grid = walkGrid(st); const entry = entryCells(st)[0];
+  const cache = new Map(), acc = new Map();
+  // 從某一格出發的 BFS
+  const from = (c) => { const k = key(...c); if (!cache.has(k)) cache.set(k, bfs(st, c, grid)); return cache.get(k); };
+  // 從某一格走到設備正面，最近的取貨格與距離
+  const toFixture = (c, f) => {
+    const k = key(...c) + '>' + f.id;
+    if (!acc.has(k)) {
+      const { dist } = from(c); let cell = null, d = 1e9;
+      accessCells(f).forEach(a => { const n = dist.get(key(...a)); if (n != null && n < d) { d = n; cell = a; } });
+      acc.set(k, { cell, d });
+    }
+    return acc.get(k);
+  };
+  // 從某一格走到大門：所有離店的人共用「從大門出發」的那一次 BFS，倒著走回去
+  const toEntry = (c) => {
+    const { dist, prev } = from(entry); if (!dist.has(key(...c))) return [entry];
+    const out = []; for (let p = prev.get(key(...c)); p; p = prev.get(key(...p))) out.push(p);
+    return out;
+  };
+  const nav = { grid, entry, from, toFixture, toEntry };
+  NAV.set(st, { sig, nav }); return nav;
+}
+
 export function counterNear(st, f) {
   const counters = st.fixtures.filter(c => FIXTURES[c.type].isCounter);
   const cc = new Set(counters.flatMap(c => footprint(c).map(p => key(...p))));
@@ -202,8 +248,7 @@ export function counterNear(st, f) {
 
 export function checkLayout(st) {
   const problems = [];
-  const grid = walkGrid(st);
-  const b = bfs(st, entryCells(st)[0], grid);
+  const nav = navOf(st); const b = nav.from(nav.entry);
   const reach = (f) => accessCells(f).some(c => b.dist.has(key(...c)));
   const counters = st.fixtures.filter(f => FIXTURES[f.type].isCounter);
   if (!counters.length) problems.push('還沒有收銀櫃台，沒辦法結帳');
@@ -387,8 +432,7 @@ export function simulateStore(s, st, boosts) {
   const lot = lotById(s, st.lotId); const D = DISTRICTS[lot.district];
   const layout = checkLayout(st);
   const badSet = new Set(layout.bad);
-  const grid = walkGrid(st);
-  const entry = entryCells(st)[0];
+  const nav = navOf(st); const { grid, entry } = nav;
   const outside = [st.door, st.d + 1];
   const staffById = Object.fromEntries(s.staff.map(p => [p.id, p]));
   const sched = st.schedule.map(sh => sh.map(id => staffById[id]).filter(Boolean));
@@ -408,18 +452,21 @@ export function simulateStore(s, st, boosts) {
   live.forEach(f => { if (accessCells(f).some(([x, z]) => Math.abs(x - entry[0]) + Math.abs(z - entry[1]) <= 3)) nearDoor.add(f.id); });
   const where = {}; // 商品 → [{f, i}]
   live.forEach(f => f.slots.forEach((pid, i) => { if (pid) (where[pid] ||= []).push({ f, i }); }));
-  const fromEntry = bfs(st, entry, grid);
-  const bfsCache = new Map();
-  const bfsAt = (c) => { const k = key(...c); if (!bfsCache.has(k)) bfsCache.set(k, bfs(st, c, grid)); return bfsCache.get(k); };
-  const bestAcc = (f, b) => { let best = null, bd = 1e9; accessCells(f).forEach(c => { const d = b.dist.get(key(...c)); if (d != null && d < bd) { bd = d; best = c; } }); return best; };
-
   // 開店前把架子補滿
   const cap = (f) => FIXTURES[f.type].cap;
   live.forEach(f => f.slots.forEach((pid, i) => { if (!pid) return; const need = cap(f) - f.stock[i]; const g = Math.min(need, s.warehouse[pid]); f.stock[i] += g; s.warehouse[pid] -= g; }));
 
   // 補貨（店員有空時從倉庫補）
   let lastT = 0, restockPool = 0; let restocked = 0;
-  const allSlots = []; live.forEach(f => f.slots.forEach((pid, i) => { if (pid) allSlots.push({ f, i, pid }); }));
+  // 待補清單：只有賣到七成以下的陳列位才排進來，用最小堆積依「剩餘比例」取最空的（同比例照擺設順序）
+  const slotOf = new Map(); let slotN = 0;
+  live.forEach(f => f.slots.forEach((pid, i) => { if (pid) slotOf.set(f.id + ':' + i, { f, i, pid, n: slotN++, at: -1 }); }));
+  const ratioOf = (sl) => sl.f.stock[sl.i] / cap(sl.f);
+  const lowHeap = makeHeap((a, b) => ratioOf(a) - ratioOf(b) || a.n - b.n);
+  // 已經在堆積裡的一定要重新浮動，否則庫存變少後順序會壞掉
+  const markLow = (sl) => { if (sl.at >= 0 || (ratioOf(sl) < 0.7 && s.warehouse[sl.pid] > 0)) lowHeap.put(sl); };
+  slotOf.forEach(markLow);
+  const dirty = new Set(); // 上次快照後庫存有變的設備
   function restockUntil(t) {
     for (let m = lastT; m < t; m += 10) {
       const span = Math.min(10, t - m);
@@ -427,12 +474,12 @@ export function simulateStore(s, st, boosts) {
     }
     lastT = t;
     while (restockPool >= 1) {
-      let worst = null, wr = 0.7;
-      for (const sl of allSlots) { const r = sl.f.stock[sl.i] / cap(sl.f); if (r < wr && s.warehouse[sl.pid] > 0) { wr = r; worst = sl; } }
-      if (!worst) { restockPool = Math.min(restockPool, 30); break; }
-      const g = Math.min(Math.floor(restockPool), cap(worst.f) - worst.f.stock[worst.i], s.warehouse[worst.pid]);
-      if (g <= 0) break;
-      worst.f.stock[worst.i] += g; s.warehouse[worst.pid] -= g; restockPool -= g; restocked += g;
+      const sl = lowHeap.pop();
+      if (!sl) { restockPool = Math.min(restockPool, 30); break; }
+      const g = Math.min(Math.floor(restockPool), cap(sl.f) - sl.f.stock[sl.i], s.warehouse[sl.pid]);
+      if (g <= 0) continue; // 倉庫被同商品的別格補光了（營業中不會再進貨），不用再排
+      sl.f.stock[sl.i] += g; s.warehouse[sl.pid] -= g; restockPool -= g; restocked += g; dirty.add(sl.f);
+      markLow(sl);
     }
   }
 
@@ -458,11 +505,12 @@ export function simulateStore(s, st, boosts) {
   const customers = [];
   const snapshots = [];
   let snapT = 0;
-  const snap = (t) => { snapshots.push({ t, stock: Object.fromEntries(live.map(f => [f.id, f.stock.slice()])) }); };
-  snap(0);
+  // 第一張存全部貨架，之後只存跟上一張比有變的
+  const snap = (t, list) => { snapshots.push({ t, stock: Object.fromEntries([...list].map(f => [f.id, f.stock.slice()])) }); dirty.clear(); };
+  snap(0, live);
 
   for (const a of arrivals) {
-    while (snapT + 60 <= a.t) { snapT += 60; restockUntil(snapT); snap(snapT); }
+    while (snapT + 60 <= a.t) { snapT += 60; restockUntil(snapT); snap(snapT, dirty); }
     restockUntil(a.t);
     const T = CUSTOMER_TYPES[a.type];
     R.cust++; R.byType[a.type] = (R.byType[a.type] || 0) + 1;
@@ -484,16 +532,16 @@ export function simulateStore(s, st, boosts) {
       const withStock = locs.filter(l => l.f.stock[l.i] > 0);
       const pool = withStock.length ? withStock : locs;
       let best = pool[0], bd = 1e9;
-      pool.forEach(l => { const ac = bestAcc(l.f, fromEntry); const d = ac ? fromEntry.dist.get(key(...ac)) : 1e9; if (d < bd) { bd = d; best = l; } });
+      pool.forEach(l => { const { d } = nav.toFixture(entry, l.f); if (d < bd) { bd = d; best = l; } });
       stops.push({ pid, f: best.f, i: best.i, planned: true });
     });
     if (rand() < T.browse && live.length) stops.push({ f: pick(live), browse: true });
     // 依距離排序（就近先拿）
     const ordered = []; let from = cur; const rest = stops.slice();
     while (rest.length) {
-      const b = bfsAt(from); let bi = 0, bd = 1e9;
-      rest.forEach((sp, i) => { const ac = bestAcc(sp.f, b); const d = ac ? b.dist.get(key(...ac)) : 1e9; if (d < bd) { bd = d; bi = i; } });
-      const sp = rest.splice(bi, 1)[0]; sp.acc = bestAcc(sp.f, b); if (sp.acc) { ordered.push(sp); from = sp.acc; }
+      let bi = 0, bd = 1e9;
+      rest.forEach((sp, i) => { const { d } = nav.toFixture(from, sp.f); if (d < bd) { bd = d; bi = i; } });
+      const sp = rest.splice(bi, 1)[0]; sp.acc = nav.toFixture(from, sp.f).cell; if (sp.acc) { ordered.push(sp); from = sp.acc; }
     }
     const tryImpulse = (cell) => {
       const fs = accOf.get(key(...cell)); if (!fs) return;
@@ -511,11 +559,11 @@ export function simulateStore(s, st, boosts) {
       }
     };
     const take = (f, i, pid, imp) => {
-      f.stock[i]--; c.bought.push({ pid, price: st.prices[pid], f: f.id, imp });
+      f.stock[i]--; dirty.add(f); markLow(slotOf.get(f.id + ':' + i)); c.bought.push({ pid, price: st.prices[pid], f: f.id, imp });
       c.emotes.push([t, imp ? '✨' : '🛒']);
     };
     const walk = (to) => {
-      const b = bfsAt(cur); const steps = pathFrom(b, cur, to);
+      const steps = pathFrom(nav.from(cur), cur, to);
       for (const stp of steps) { t += STEP; c.path.push([t, stp[0], stp[1]]); tryImpulse(stp); }
       cur = to;
     };
@@ -538,7 +586,7 @@ export function simulateStore(s, st, boosts) {
     }
     // 去結帳或直接離開
     if (c.bought.length) {
-      const b = bfsAt(cur); let ci = 0, bd = 1e9;
+      const b = nav.from(cur); let ci = 0, bd = 1e9;
       counterAcc.forEach((ac, i) => { const d = b.dist.get(key(...ac)); if (d != null && d < bd) { bd = d; ci = i; } });
       walk(counterAcc[ci]); c.counter = ci; c.arrive = t;
     } else {
@@ -548,7 +596,7 @@ export function simulateStore(s, st, boosts) {
     customers.push(c);
   }
   restockUntil(DAY_MIN);
-  snap(DAY_MIN);
+  snap(DAY_MIN, dirty);
 
   // 排隊結帳
   const regFree = counters.map(() => 0);
@@ -575,7 +623,7 @@ export function simulateStore(s, st, boosts) {
       R.waitSum += wait; R.waits++;
     }
     // 離開
-    const b = bfs(st, counterAcc[c.counter], grid); const steps = pathFrom(b, counterAcc[c.counter], entry);
+    const steps = nav.toEntry(counterAcc[c.counter]);
     let t = c.end; c.leave = [];
     for (const stp of steps) { t += STEP; c.leave.push([t, stp[0], stp[1]]); }
     t += 0.4; c.leave.push([t, outside[0], outside[1]]); c.t1 = t;

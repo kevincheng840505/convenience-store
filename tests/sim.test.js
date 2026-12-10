@@ -113,3 +113,38 @@ test('錢不夠時套用建議配置不會賣掉別的設備', () => {
   assert.equal(70000 - s.cash, value);
   assert.ok(st.fixtures.some(f => f.type === 'counter'));
 });
+
+test('動線快取：移動設備後會重算', () => {
+  const { s, st } = setup();
+  G.placeFixture(s, st, 'rack', 0, 0, 0, true);
+  const before = G.navOf(st);
+  assert.equal(G.navOf(st), before); // 沒動就用同一份
+  const at = () => G.navOf(st).toFixture(G.navOf(st).entry, st.fixtures[0]).cell;
+  assert.deepEqual(at(), [0, 1]);
+  G.moveFixture(st, st.fixtures[0].id, 2, 0, 0);
+  assert.notEqual(G.navOf(st), before);
+  assert.deepEqual(at(), [2, 1]);
+});
+
+test('離店路線走到大門，長度跟最短路徑一樣', () => {
+  const { s, st } = setup('suburb'); G.applyTemplate(s, st);
+  const nav = G.navOf(st);
+  for (const f of st.fixtures) {
+    const { cell, d } = nav.toFixture(nav.entry, f);
+    const p = nav.toEntry(cell);
+    assert.equal(p.length, d);
+    if (d) assert.deepEqual(p[p.length - 1], nav.entry);
+  }
+});
+
+test('快照第一張完整，之後只記有變的貨架', () => {
+  const { s, st } = setup('office');
+  G.applyTemplate(s, st); staffUp(s, st); G.autoBuy(s);
+  const { snapshots } = G.simulateDay(s).replays[st.id];
+  const size = (sn) => Object.keys(sn.stock).length;
+  const full = size(snapshots[0]);
+  assert.equal(full, st.fixtures.filter(f => f.type !== 'counter').length);
+  assert.ok(snapshots.slice(1).some(sn => size(sn) < full));
+  let prev = { ...snapshots[0].stock };
+  for (const sn of snapshots.slice(1)) for (const id in sn.stock) { assert.ok(prev[id]); prev[id] = sn.stock[id]; }
+});

@@ -391,7 +391,8 @@ export class World {
   updateStock(stockMap) {
     this.store.fixtures.forEach(f => {
       const g = this.fixGroups.get(f.id); if (!g) return;
-      const tmp = { ...f, stock: stockMap ? (stockMap[f.id] || f.stock) : f.stock };
+      if (stockMap && !stockMap[f.id]) return; // 快照只記有變的貨架
+      const tmp = { ...f, stock: stockMap ? stockMap[f.id] : f.stock };
       if (fillSlotMeshes(g, tmp)) this.wake();
     });
   }
