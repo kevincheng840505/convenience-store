@@ -4,6 +4,7 @@ import { CUSTOMER_TYPES, PRODUCTS, PROD, FIXTURES, CAT_NAMES, DISTRICTS, TRAITS,
 import { World, heatFromReplay } from './render3d.js';
 
 const SAVE = 'xiangkou-3d-save-v2';
+const QUALITY = 'xiangkou-3d-quality';
 let S = null;
 const ui = { view: 'city', sel: 0, lot: null, tab: 'fixture', tool: null, fix: null, running: false, speed: 1, heat: false, diff: 'mom', replays: {}, sheet: false, mobile: false };
 const $ = (q) => document.querySelector(q);
@@ -60,6 +61,7 @@ window.addEventListener('resize', () => layout());
 let W3;
 function initWorld() {
   W3 = new World($('#view'));
+  try { W3.setQuality(localStorage.getItem(QUALITY) === 'low' ? 'low' : 'high'); } catch (e) { W3.setQuality('high'); }
   $('#loading').remove();
   W3.handlers.lot = (id) => {
     ui.lot = id; ui.sheet = true; showCity();
@@ -135,9 +137,14 @@ function refresh() {
     <div class="sp"></div>
     <button id="toCity" class="${ui.view === 'city' ? 'on' : ''}">🗺️ 城市</button>
     ${S.stores.length ? `<select id="pickStore" aria-label="選擇店面">${S.stores.map((st, i) => `<option value="${i}" ${i === ui.sel ? 'selected' : ''}>${esc(G.storeName(S, st))}</option>`).join('')}</select><button id="toStore" class="${ui.view === 'store' ? 'on' : ''}">🏪 店內</button>` : ''}
-    <button id="help">說明</button><button id="home">標題</button>`;
+    <button id="quality" title="低畫質：關閉陰影與櫃內燈光，舊電腦或手機比較順">畫質：${W3.quality === 'low' ? '低' : '高'}</button><button id="help">說明</button><button id="home">標題</button>`;
   $('#toCity').onclick = () => !ui.running && showCity();
   if ($('#toStore')) { $('#toStore').onclick = () => !ui.running && showStore(); $('#pickStore').onchange = (e) => { if (ui.running) return; ui.sel = +e.target.value; ui.fix = null; showStore(); }; }
+  $('#quality').onclick = () => {
+    W3.setQuality(W3.quality === 'low' ? 'high' : 'low');
+    try { localStorage.setItem(QUALITY, W3.quality); } catch (e) { /* 記不住就算了 */ }
+    $('#quality').textContent = `畫質：${W3.quality === 'low' ? '低' : '高'}`;
+  };
   $('#help').onclick = help;
   $('#home').onclick = async () => { if (!ui.running && await modal('回標題', '進度已自動存檔。', [{ t: '取消' }, { t: '回標題', primary: true }])) title(); };
   renderTools(); renderSide(); renderBottom(); layout();
