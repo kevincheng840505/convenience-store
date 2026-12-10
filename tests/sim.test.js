@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as G from '../src/sim.js';
+import { FIXTURES } from '../src/data.js';
 
 function setup(district = 'school', seed = 7) {
   G.seed(seed);
@@ -89,4 +90,26 @@ test('連續兩個月虧損會破產', () => {
   s.lossStreak = 1; s.week = 4; s.ledger.rev = 0; // 沒營業、只付房租
   G.simulateDay(s);
   assert.equal(s.gameOver, true);
+});
+
+test('套用建議配置只收實際留下來的設備錢，擺不下的要全額退', () => {
+  // office 的小店面（8 格寬）會有貨架擋到別人而被撤回，過去每次撤回都損失 80%
+  for (let k = 0; k < 12; k++) {
+    for (const d of ['office', 'station', 'school']) {
+      const { s, st } = setup(d, k);
+      const cash0 = s.cash;
+      G.applyTemplate(s, st);
+      const value = st.fixtures.reduce((a, f) => a + FIXTURES[f.type].cost, 0);
+      assert.equal(cash0 - s.cash, value, `${d} seed ${k}`);
+    }
+  }
+});
+
+test('錢不夠時套用建議配置不會賣掉別的設備', () => {
+  const { s, st } = setup('school');
+  s.cash = 70000;
+  G.applyTemplate(s, st);
+  const value = st.fixtures.reduce((a, f) => a + FIXTURES[f.type].cost, 0);
+  assert.equal(70000 - s.cash, value);
+  assert.ok(st.fixtures.some(f => f.type === 'counter'));
 });

@@ -224,10 +224,10 @@ export function applyTemplate(s, st) {
   const W = st.w, D = st.d, dx = st.door;
   const tryPut = (type, x, z, rot) => {
     if (canPlace(st, type, x, z, rot)) return false;
-    placeFixture(s, st, type, x, z, rot);
+    if (placeFixture(s, st, type, x, z, rot)) return false; // 錢不夠
     const chk = checkLayout(st);
     const f = st.fixtures[st.fixtures.length - 1];
-    if (chk.bad.length && !FIXTURES[type].isCounter) { sellFixture(s, st, f.id); s.cash -= Math.round(FIXTURES[type].cost * 0.4); return false; }
+    if (chk.bad.length && !FIXTURES[type].isCounter) { sellFixture(s, st, f.id); s.cash += FIXTURES[type].cost - Math.round(FIXTURES[type].cost * 0.6); return false; } // 賣掉只拿回六成，補足剩下的四成＝全額退
     return true;
   };
   // 收銀櫃台：門的右手邊，面向店內
