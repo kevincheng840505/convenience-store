@@ -1,8 +1,11 @@
 // 存檔：序列化、驗證、版本升級、損毀備份（不碰 DOM，storage 由外面傳進來，可以直接用 node 測試）
 import { PROD, PRODUCTS, FIXTURES, DISTRICTS, TRAITS, WEATHER, DIFFICULTY, CUSTOMER_TYPES } from './data.js';
 
+const STAT_KEYS = ['cust', 'closed', 'served', 'rev', 'outN', 'outLost', 'queueN', 'queueLost', 'spoil'];
+const blankStats = () => Object.fromEntries(STAT_KEYS.map(k => [k, 0]));
+
 export const SAVE_KEY = 'xiangkou-3d-save-v2';
-export const SAVE_VERSION = 3;
+export const SAVE_VERSION = 4;
 
 // ---------- 版本升級：MIGRATIONS[n] 把第 n 版改成第 n+1 版 ----------
 const MIGRATIONS = {
@@ -14,6 +17,11 @@ const MIGRATIONS = {
       seen.add(f.id);
     }
     s.seq = Math.max(Number.isInteger(s.seq) ? s.seq : 1, n);
+  },
+  // v3 → v4：破產緩衝、離職預警、對手展店冷卻、月報成因
+  3(s) {
+    s.overdraft = false; s.rival.cool = 0; s.stats = blankStats(); s.lastStats = null;
+    s.staff.forEach(p => { p.warned = false; });
   },
 };
 export function migrate(s) {
@@ -79,7 +87,8 @@ export function validate(s) {
   need(int(s.seq, 1), '編號');
   need(isObj(s.warehouse) && PRODUCTS.every(p => int(s.warehouse[p.id], 0)) && int(s.whCap, 1), '倉庫');
   need(isObj(s.ledger) && ['rev', 'cogs', 'wages', 'rent', 'spoil', 'train', 'other'].every(k => num(s.ledger[k])), '帳本');
-  need(int(s.lossStreak, 0), '虧損紀錄');
+  need(int(s.lossStreak, 0) && typeof s.overdraft === 'boolean', '虧損紀錄');
+  [s.stats, s.lastStats].forEach((m, i) => need((i && m === null) || (isObj(m) && STAT_KEYS.every(k => num(m[k]))), '月報統計'));
   need(Array.isArray(s.history) && s.history.every(h => isObj(h) && /^\d+\/\d+$/.test(h.label) && num(h.profit) && num(h.stores)), '歷史紀錄');
   need(Array.isArray(s.log) && s.log.every(x => typeof x === 'string'), '事件紀錄');
   need(Array.isArray(s.lots) && s.lots.length > 0, '城市');
@@ -90,7 +99,7 @@ export function validate(s) {
   uniq([...s.staff, ...s.candidates].map(p => p.id), '員工編號');
   need(Array.isArray(s.stores), '店面');
   s.stores.forEach(st => checkStore(st, lotIds, new Set(s.staff.map(p => p.id))));
-  need(isObj(s.rival) && num(s.rival.cash) && Array.isArray(s.rival.stores), '對手');
+  need(isObj(s.rival) && num(s.rival.cash) && int(s.rival.cool, 0) && Array.isArray(s.rival.stores), '對手');
   s.rival.stores.forEach(r => need(isObj(r) && lotIds.has(r.lotId) && num(r.rep) && num(r.price) && num(r.weak), '對手店面'));
   uniq([...s.stores, ...s.rival.stores].map(x => x.lotId), '地塊佔用');
   return s;

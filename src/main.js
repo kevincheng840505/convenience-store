@@ -114,7 +114,7 @@ function title() {
   const saved = load(); const has = saved.state || null; const bad = corruptList();
   $('#modal').innerHTML = `<div class="win"><div class="title">歡迎</div><div class="body titlebox">
     <h1>巷口便利王</h1>
-    <p>選地段、自己擺貨架、挑店員、跟${RIVAL_NAME}拚生意。<br>每個營業日代表一週，四週一個月；<b>連續兩個月虧損就破產</b>。</p>
+    <p>選地段、自己擺貨架、挑店員、跟${RIVAL_NAME}拚生意。<br>每個營業日代表一週，四週一個月；<b>連續兩個月大虧或三個月虧損就破產</b>。</p>
     <div class="row" style="justify-content:center"><label for="brand">連鎖店名稱</label> <input id="brand" maxlength="8" value="晴天便利" style="font-size:16px;width:10em"></div>
     <div class="diffs">${Object.entries(DIFFICULTY).map(([k, d]) => `<button data-d="${k}" class="${k === ui.diff ? 'on' : ''}">${d.name}<br><small>起始資金 ${G.fmt(d.cash)}</small></button>`).join('')}</div>
     <p class="hint">${TOUCH ? '單指拖曳旋轉視角，雙指捏合縮放、拖曳平移。擺貨架時先點地板預覽，再按「✔ 放這裡」。' : '滑鼠左鍵拖曳旋轉、右鍵拖曳平移、滾輪縮放。擺設時按 R 旋轉。'}</p>
@@ -319,7 +319,7 @@ function staffCard(p, extra = '') {
   const st = G.staffStore(S, p.id);
   const shifts = st ? st.schedule.map((sh, i) => sh.includes(p.id) ? SHIFTS[i].name : null).filter(Boolean).join('＋') : '';
   const moodFace = p.mood >= 70 ? '😊' : p.mood >= 45 ? '🙂' : p.mood >= 25 ? '😟' : '😫';
-  return `<div class="card"><b class="n">${esc(p.name)}</b> ${p.trait ? `<span class="tag" title="${TRAITS[p.trait].desc}">${TRAITS[p.trait].name}</span>` : ''} ${st ? `<span class="hint">${esc(G.storeName(S, st).split('（')[0])}・${shifts}</span>` : '<span class="hint">還沒排班</span>'}<br>
+  return `<div class="card"><b class="n">${esc(p.name)}</b> ${p.trait ? `<span class="tag" title="${TRAITS[p.trait].desc}">${TRAITS[p.trait].name}</span>` : ''} ${st ? `<span class="hint">${esc(G.storeName(S, st).split('（')[0])}・${shifts}</span>` : '<span class="hint">還沒排班</span>'}${!extra && p.mood < G.MOOD_WARN ? ' <span class="tag neg">⚠ 快離職了</span>' : ''}<br>
     體力 ${pips(p.sta)}　速度 ${pips(p.spd)}<br>親和 ${pips(p.fri)}　細心 ${pips(p.care)}<br>
     ${extra ? '' : `心情 ${moodFace} <span class="bar mood"><i style="width:${p.mood}%;background-position:${-p.mood * 2}px 0"></i></span> ${p.mood | 0}${p.lastMoodDelta ? `<span class="${p.lastMoodDelta < 0 ? 'neg' : 'pos'}">（${p.lastMoodDelta > 0 ? '+' : ''}${p.lastMoodDelta.toFixed(1)}）</span>` : ''}<br>`}
     時薪 ${extra ? `期望 $${p.expect}` : `<input type="number" data-wage="${p.id}" value="${p.wage}" min="${MIN_WAGE}" style="width:60px" aria-label="時薪"> <span class="hint">期望 $${p.expect}</span>`}
@@ -456,19 +456,31 @@ async function dayReport(r, R) {
     ${R && R.mood.angry > R.cust * 0.08 ? '<p class="neg">💢 很多人排太久走掉了：多一台櫃台、多排一個人，或找速度快的店員。</p>' : ''}
     ${r.events.map(e => `<p>${esc(e)}</p>`).join('')}`, [{ t: '下一週', primary: true }]);
 }
+// 月報：這個月的錢少在哪裡（來客／缺貨／排隊／報廢）
+function causeTable(c) {
+  const diff = c.traffic.prev == null ? '' : c.traffic.n - c.traffic.prev;
+  const rows = [
+    ['👣 來客', `${G.fmt(c.traffic.n)} 人${diff === '' ? '' : `（比上月 ${diff >= 0 ? '+' : ''}${G.fmt(diff)}）`}${c.traffic.closed ? `，沒人顧店流失 ${G.fmt(c.traffic.closed)}` : ''}`, c.traffic.lost],
+    ['📭 缺貨', `想買卻沒貨 ${G.fmt(c.out.n)} 次`, c.out.lost],
+    ['💢 排隊', `等太久走掉 ${G.fmt(c.queue.n)} 人`, c.queue.lost],
+    ['🗑️ 報廢', `佔營業額 ${(c.spoil.rate * 100).toFixed(1)}%`, c.spoil.lost],
+  ];
+  const worst = Math.max(...rows.map(r => r[2]));
+  return `<h4>這個月的錢少在哪裡</h4><table class="grid"><tr><th class="l">成因</th><th class="l">狀況</th><th>約少賺</th></tr>${rows.map(([n, d, v]) => `<tr><td class="l">${n}${v && v === worst ? ' <span class="tag">最嚴重</span>' : ''}</td><td class="l">${d}</td><td class="${v ? 'neg' : ''}">${v ? money(-v) : '—'}</td></tr>`).join('')}</table><p class="hint">來客、缺貨、排隊是估計少做的營業額，報廢是實際賠掉的成本。</p>`;
+}
 async function monthReport(m) {
   await modal(`📅 ${m.label}結算`, `<div class="kv"><div>營業額</div><div>${money(m.rev)}</div><div>商品成本</div><div>-${money(m.cogs)}</div><div>薪水</div><div>-${money(m.wages)}</div><div>房租</div><div>-${money(m.rent)}</div><div>報廢</div><div>-${money(m.spoil)}</div><div>訓練與其他</div><div>-${money(m.train + m.other)}</div>
     <div><b>本月盈虧</b></div><div><b class="${m.profit < 0 ? 'neg' : 'pos'}" style="font-size:18px">${money(m.profit)}</b></div><div>月底現金</div><div>${money(m.cash)}</div></div>
-    ${m.events.map(e => `<p>${esc(e)}</p>`).join('')}<p class="hint">新的應徵者來了。</p>`, [{ t: '繼續', primary: true }]);
+    ${causeTable(m.causes)}${m.events.map(e => `<p>${esc(e)}</p>`).join('')}<p class="hint">新的應徵者來了。</p>`, [{ t: '繼續', primary: true }]);
 }
 
 function help() {
   modal('遊戲說明', `<div style="line-height:1.75">
-    <b>時間</b>：每次營業是一天，代表一週；四週一個月，月底付房租。<b>連續兩個月虧損或現金變負數就破產。</b><br>
+    <b>時間</b>：每次營業是一天，代表一週；四週一個月，月底付房租。<b>連續兩個月虧損就破產</b>（虧不到營業額 15% 又付得出房租的話多給一個月）；現金透支 15 萬以內銀行通融一個月，還不出來也會破產。<br>
     <b>選址</b>：工地旁、學區、商辦區、高級住宅區、一般住宅、郊區公路、車站夜市，客群組成和尖峰時段都不同。<br>
     <b>擺設</b>：店面是格子，自己放櫃台、貨架、冷藏櫃、熱食台、咖啡機……客人照走道走，被擋住的貨架賣不出去。<br>
     <b>陳列</b>：視線高度那層比較好賣；櫃台旁適合放順手買的小東西；路過的貨架會被順手拿。打開「動線熱度」看客人都走哪裡。<br>
-    <b>員工</b>：體力（連班、大夜）、速度（結帳）、親和（口碑、客人耐心）、細心（補貨），還有各自的個性。薪水低、太累、店裡口碑差會讓心情變差，心情太差就會離職。<br>
+    <b>員工</b>：體力（連班、大夜）、速度（結帳）、親和（口碑、客人耐心）、細心（補貨），還有各自的個性。薪水低、太累、店裡口碑差會讓心情變差，心情太差就會離職（會先預警一週）。<br>
     <b>排隊</b>：一台櫃台一台收銀機，同時段有幾個店員就開幾台；上班族最沒耐心。<br>
     <b>進貨</b>：所有店共用一個倉庫。鮮食會壞、熱食打烊就丟。<br>
     <b>目標</b>：6 家店、現金 500 萬。</div>`);
