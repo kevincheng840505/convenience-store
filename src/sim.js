@@ -2,12 +2,19 @@
 import {
   CUSTOMER_TYPES, PRODUCTS, PROD, FIXTURES, TIER_MULT, DISTRICTS, CITY_MAP, CITY_KEY, STREETS,
   SURNAMES, GIVEN, TRAITS, SHIFTS, MIN_WAGE, WEATHER, FESTIVALS, DIFFICULTY, RIVAL_NAME, OPEN_COST,
+  inSeason, SEASON_WANT, OFF_SEASON_BOOST,
 } from './data.js';
 import { SAVE_VERSION } from './save.js';
+import * as P from './progress.js';
 import { key, accessCells, entryCells, canPlace, navOf, pathFrom, checkLayout } from './grid.js';
 
 // 格子邏輯搬到 grid.js，這裡照樣匯出，外面用 G.xxx 的地方不用改
 export { footprint, accessCells, entryCells, occupancy, canPlace, walkGrid, bfs, navOf, counterNear, checkLayout } from './grid.js';
+// 任務、圖鑑、成就的純函式在 progress.js，這裡一併匯出
+export {
+  ensureQuests, questText, questTitle, questRatio, rewardText, catProgress, catTitles, achStats, allTitles, storeLevel, brandLevel, dayLabel, DEPART_WHY,
+} from './progress.js';
+export { inSeason } from './data.js';
 
 // ---------- 亂數 ----------
 let rand = Math.random;
@@ -89,6 +96,7 @@ export function newGame(brand, diffKey = 'mom') {
     rival: { cash: d.rivalCash, stores: [], cool: 0 }, weather: 'sun', gameOver: false, won: false, seq: 1,
     overdraft: false, stats: blankStats(), lastStats: null,
   };
+  P.fillDefaults(s); // 任務、圖鑑、成就等留存欄位
   const free = s.lots.slice().sort(() => rand() - 0.5);
   for (let i = 0; i < d.rivalStart; i++) s.rival.stores.push({ lotId: free[i].id, rep: 55, price: rnd(0.98, 1.06), weak: 0 });
   s.candidates = Array.from({ length: 8 }, () => newStaff(s));
@@ -114,8 +122,12 @@ export function openStore(s, lotId) {
     id: newId(s, 'st'), lotId, w: lot.w, d: lot.d, door: Math.floor(lot.w / 2) - 1, rep: 50,
     fixtures: [], prices, schedule: [[], [], []], last: null, opened: s.day, idx: s.stores.length,
   };
+  st.life = P.blankLife();
   s.stores.push(st);
   addLog(s, `🎉 ${s.brand}・${storeName(s, st)} 開張`);
+  s.totals.maxStores = Math.max(s.totals.maxStores, s.stores.length);
+  P.checkAchievements(s).forEach(m => addLog(s, m));
+  P.ensureQuests(s);
   return null;
 }
 export function storeName(s, st) {
@@ -130,7 +142,7 @@ export function placeFixture(s, st, type, x, z, rot, free = false) {
   if (!free) { if (s.cash < F.cost) return '資金不足'; s.cash -= F.cost; }
   // 預設放進還沒擺的商品
   const shown = new Set(st.fixtures.flatMap(f => f.slots));
-  const cands = PRODUCTS.filter(p => F.cats.includes(p.cat));
+  const cands = PRODUCTS.filter(p => F.cats.includes(p.cat) && !p.season); // 季節商品要玩家自己選
   const slots = [];
   for (let i = 0; i < F.slots; i++) {
     const p = cands.find(c => !shown.has(c.id) && !slots.includes(c.id)) || cands[i % Math.max(1, cands.length)];
@@ -197,6 +209,7 @@ export function newStaff(s, q = 0) {
   p.expect = Math.max(MIN_WAGE, Math.round(MIN_WAGE + (sum - 6) * 9 + rnd(0, 18) - (p.trait === 'student' ? 14 : 0)));
   p.wage = p.expect;
   p.look = { hair: pick(['#2b1d14', '#1a1a1a', '#6b3f22', '#b9813a', '#7a7a7a']), skin: pick(['#f6d3b0', '#efc39b', '#e2ae84']), female: rand() < 0.5 };
+  p.career = P.blankCareer();
   return p;
 }
 export const staffLevel = (p) => (p.sta + p.spd + p.fri + p.care) / 4;
@@ -204,9 +217,11 @@ export const staffStore = (s, pid) => s.stores.find(st => st.schedule.some(sh =>
 export function hire(s, pid) {
   const i = s.candidates.findIndex(c => c.id === pid); if (i < 0) return '找不到';
   if (s.staff.length >= 8 * Math.max(1, s.stores.length) + 2) return '人太多了，先開分店吧';
-  s.staff.push(s.candidates.splice(i, 1)[0]); return null;
+  const p = s.candidates.splice(i, 1)[0]; p.career.joined = s.day;
+  s.staff.push(p); return null;
 }
-export function fireStaff(s, pid) {
+export function fireStaff(s, pid, why = 'fired') {
+  const p = s.staff.find(x => x.id === pid); if (p) P.recordDeparture(s, p, why);
   s.stores.forEach(st => st.schedule = st.schedule.map(sh => sh.filter(x => x !== pid)));
   s.staff = s.staff.filter(p => p.id !== pid);
 }
@@ -245,6 +260,7 @@ export function jobAd(s) {
 // ---------- 進貨 ----------
 export const whUsed = (s) => PRODUCTS.reduce((a, p) => a + s.warehouse[p.id], 0);
 export function buy(s, pid, qty) {
+  if (!inSeason(pid, s.month)) return `${PROD[pid].name}不是當季商品，進不到貨`;
   qty = Math.min(Math.floor(qty), s.whCap - whUsed(s));
   if (qty <= 0) return '倉庫滿了';
   const c = PROD[pid].cost;
@@ -254,7 +270,7 @@ export function buy(s, pid, qty) {
 }
 export function soldEverywhere(s) { const set = new Set(); s.stores.forEach(st => st.fixtures.forEach(f => f.slots.forEach(p => p && set.add(p)))); return set; }
 export function suggest(s, pid) {
-  if (!soldEverywhere(s).has(pid)) return 0;
+  if (!inSeason(pid, s.month) || !soldEverywhere(s).has(pid)) return 0;
   const shelf = s.stores.reduce((a, st) => a + st.fixtures.reduce((b, f) => b + f.slots.reduce((c, q, i) => c + (q === pid ? f.stock[i] : 0), 0), 0), 0);
   const cap = s.stores.reduce((a, st) => a + st.fixtures.reduce((b, f) => b + f.slots.reduce((c, q) => c + (q === pid ? FIXTURES[f.type].cap : 0), 0), 0), 0);
   const last = s.lastSold?.[pid];
@@ -289,6 +305,7 @@ export function boostsFor(s) {
   if (m >= 6 && m <= 9) mul({ water: 1.4, tea: 1.3, soda: 1.3, popsicle: 2, icecream: 1.6, oden: 0.5 });
   if (m === 12 || m <= 2) mul({ oden: 1.8, egg: 1.4, coffee: 1.2, popsicle: 0.4, icecream: 0.5 });
   mul(WEATHER[s.weather].boost); const f = festival(s); if (f) mul(f.boost);
+  PRODUCTS.forEach(p => { if (p.season && !inSeason(p.id, m)) b[p.id] = OFF_SEASON_BOOST; }); // 過季：節慶加成也不算
   return b;
 }
 
@@ -353,6 +370,8 @@ export function simulateStore(s, st, boosts) {
   live.forEach(f => { if (accessCells(f).some(([x, z]) => Math.abs(x - entry[0]) + Math.abs(z - entry[1]) <= 3)) nearDoor.add(f.id); });
   const where = {}; // 商品 → [{f, i}]
   live.forEach(f => f.slots.forEach((pid, i) => { if (pid) (where[pid] ||= []).push({ f, i }); }));
+  // 有陳列的當季商品：會吸引一些客人特地來買（沒擺就不會多抽亂數，原本的營業結果不變）
+  const seasonal = Object.keys(where).filter(pid => PROD[pid].season && inSeason(pid, s.month)).sort();
   // 開店前把架子補滿
   const cap = (f) => FIXTURES[f.type].cap;
   live.forEach(f => f.slots.forEach((pid, i) => { if (!pid) return; const need = cap(f) - f.stock[i]; const g = Math.min(need, s.warehouse[pid]); f.stock[i] += g; s.warehouse[pid] -= g; }));
@@ -421,6 +440,7 @@ export function simulateStore(s, st, boosts) {
     const likes = Object.entries(T.like).map(([pid, w]) => [pid, w * (boosts[pid] || 1)]);
     const nWant = 1 + (rand() < 0.45 * T.spend ? 1 : 0) + (rand() < 0.15 * T.spend ? 1 : 0);
     const wants = []; for (let i = 0; i < nWant; i++) { const p = weighted(likes); if (!wants.includes(p)) wants.push(p); }
+    for (const pid of seasonal) if (rand() < SEASON_WANT * (PROD[pid].fans[a.type] || 0) * (boosts[pid] || 1) && !wants.includes(pid)) wants.push(pid);
     const c = { type: a.type, t0: a.t, path: [], emotes: [], bought: [], planned: wants.length };
     const visited = new Set(); let impulseN = 0, notFound = 0, outN = 0, priceyN = 0;
     let cur = entry; let t = a.t;
@@ -565,6 +585,8 @@ export const WEEK = 7;
 export function simulateDay(s) {
   const boosts = boostsFor(s);
   const report = { date: dateText(s), weather: s.weather, fest: festival(s)?.name || null, stores: [], events: [], rev: 0, cogs: 0, wages: 0, spoil: 0 };
+  P.ensureQuests(s);
+  const shown = soldEverywhere(s); const day0 = s.day; const Rs = [];
   rivalDaily(s, report);
   const replays = {}; const sold = {}; const missed = {};
   for (const st of s.stores) {
@@ -579,7 +601,7 @@ export function simulateDay(s) {
     if (R.closed > R.cust * 0.2) d -= 3;
     d += (50 - st.rep) * 0.03;
     d = clamp(d, -6, 6); st.rep = clamp(st.rep + d, 0, 100); R.repDelta = d;
-    st.last = R; st.harass = 0;
+    st.last = R; st.harass = 0; Rs.push(R);
     report.stores.push({ id: st.id, name: storeName(s, st), ...R });
     for (const k in R.sold) sold[k] = (sold[k] || 0) + R.sold[k];
     for (const k in R.missed) missed[k] = (missed[k] || 0) + R.missed[k];
@@ -606,10 +628,13 @@ export function simulateDay(s) {
   s.lastSold = sold; s.lastMissed = missed; s.lastBoost = boosts;
 
   staffEndOfDay(s, report);
+  // 圖鑑、任務進度與結算（獎金在月底付房租之前入帳）
+  P.recordWeek(s, { Rs, sold, missed, shown, day: day0 }).forEach(m => { report.events.push(m); addLog(s, m); });
 
   s.day++;
   let month = null;
   if (s.week === 4) { month = endMonth(s); s.week = 1; s.month++; if (s.month > 12) { s.month = 1; s.year++; } } else s.week++;
+  P.afterAdvance(s, month).forEach(m => { report.events.push(m); addLog(s, m); });
   s.weather = rollWeather(s.month);
   s.lastReport = report;
   return { report, month, replays };
@@ -633,6 +658,7 @@ function staffEndOfDay(s, report) {
     dm += (62 - p.mood) * 0.06;
     if (p.trait === 'loyal' && dm < 0) dm *= 0.55;
     p.mood = clamp(p.mood + dm, 0, 100); p.lastMoodDelta = dm;
+    if (shifts.length) { p.career.weeks++; p.career.xp += shifts.length; }
     const lv = staffLevel(p);
     let leave = null;
     // 心情離職一定先預警：第一次掉到 35 以下只會抱怨，下一週還是沒改善才可能走
@@ -643,7 +669,7 @@ function staffEndOfDay(s, report) {
     else if (lv >= 3.25 && p.mood < 55 && p.trait !== 'loyal' && rand() < 0.04 && s.rival.stores.length) leave = `🐳 ${p.name} 被${RIVAL_NAME}用高薪挖走了！`;
     if (leave) quits.push([p.id, leave]);
   });
-  quits.forEach(([id, msg]) => { fireStaff(s, id); report.events.push(msg); addLog(s, msg); });
+  quits.forEach(([id, msg]) => { fireStaff(s, id, msg.startsWith('🐳') ? 'poached' : 'quit'); report.events.push(msg); addLog(s, msg); });
   warns.forEach(msg => { report.events.push(msg); addLog(s, msg); });
 }
 
@@ -708,7 +734,7 @@ function rivalMonthly(s, rep) {
     r.rep = clamp(r.rep + rnd(-3, 3) + (58 - r.rep) * 0.15, 10, 95);
     r.weak = share < 0.4 ? r.weak + 1 : 0;
   });
-  R.stores.filter(r => r.weak >= 3).forEach(r => rep.events.push(`🎉 ${RIVAL_NAME}（${lotById(s, r.lotId).name}）撐不下去，關門了！`));
+  R.stores.filter(r => r.weak >= 3).forEach(r => { s.totals.rivalsClosed++; rep.events.push(`🎉 ${RIVAL_NAME}（${lotById(s, r.lotId).name}）撐不下去，關門了！`); });
   R.stores = R.stores.filter(r => r.weak < 3);
   R.cash += 80000;
   if (R.cool > 0) R.cool--; // 展店冷卻：開完一家至少隔兩個月

@@ -70,6 +70,7 @@ table.grid tr.off td { color: #b9a68a; }
 .bar { display: inline-block; height: 9px; width: 90px; border-radius: 5px; background: #e9d7b6; overflow: hidden; vertical-align: middle; }
 .bar > i { display: block; height: 100%; background: linear-gradient(90deg, #6cc04a, #f0b63a); }
 .bar.mood > i { background: linear-gradient(90deg, #e2604a, #f0b63a, #6cc04a); background-size: 300px 100%; }
+.bar.cap > i { background: linear-gradient(90deg, #f0b63a, #e2604a); }
 .hint { font-size: 12px; color: #8a6a44; }
 .neg { color: #c0392b; } .pos { color: #2d8a3a; }
 .row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin: 6px 0; }

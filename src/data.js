@@ -74,8 +74,21 @@ export const PRODUCTS = [
   { id: 'magazine',  name: '雜誌',       cat: 'book',   cost: 50, ref: 89,  impulse: 0.4, color: '#e05a8a' },
   { id: 'comic',     name: '漫畫週刊',   cat: 'book',   cost: 30, ref: 55,  impulse: 0.5, color: '#5a8ae0' },
   { id: 'coffee',    name: '現煮咖啡',   cat: 'coffee', cost: 12, ref: 45,  impulse: 0.7, color: '#6a3a1a' },
+  // 季節商品：永久留在清單裡（存檔的售價／倉庫要齊全），只有當季能進貨、客人才會特地來買
+  // season：哪幾個月是當季；fans：各客群特地來買的傾向（只有店裡有陳列時才會想買，不影響沒賣的店）
+  { id: 'tangyuan',  name: '湯圓',       cat: 'frozen', cost: 45, ref: 79,  impulse: 0.4, color: '#fff4f4', season: [12, 1, 2],     fans: { resident: 2, rich: 1.5, student: 1, office: 0.5 } },
+  { id: 'gingertea', name: '薑母茶',     cat: 'hot',    cost: 15, ref: 35,  impulse: 0.7, color: '#c8822a', dayEnd: true, season: [11, 12, 1, 2], fans: { worker: 2, driver: 1.5, resident: 1.5, night: 1, office: 1 } },
+  { id: 'xmascake',  name: '聖誕蛋糕',   cat: 'fresh',  cost: 180, ref: 320, impulse: 0.3, color: '#e84a5a', perish: true, season: [12], fans: { rich: 2.5, office: 1.5, resident: 1.5, student: 1 } },
+  { id: 'cocoa',     name: '熱可可',     cat: 'coffee', cost: 14, ref: 50,  impulse: 0.6, color: '#5a2e1a', season: [11, 12, 1, 2], fans: { student: 2, rich: 1.5, office: 1, night: 1 } },
+  { id: 'luckybag',  name: '福袋',       cat: 'shelf',  cost: 300, ref: 499, impulse: 0.3, color: '#d42a2a', season: [1, 2],         fans: { student: 1.5, resident: 1.5, rich: 1, office: 1 } },
+  { id: 'giftmini',  name: '交換禮物小物', cat: 'shelf', cost: 60, ref: 120, impulse: 0.8, color: '#3aa85a', impulseZone: true, season: [12], fans: { student: 2.5, office: 1.5, rich: 1 } },
+  { id: 'sparkling', name: '氣泡飲',     cat: 'cold',   cost: 16, ref: 35,  impulse: 0.9, color: '#a8f0e8', season: [5, 6, 7, 8, 9], fans: { student: 2, office: 1.5, night: 1.5, rich: 1 } },
+  { id: 'latesnack', name: '宵夜組合',   cat: 'fresh',  cost: 55, ref: 99,  impulse: 0.4, color: '#e89a4a', perish: true, season: [6, 7, 8],  fans: { night: 3, student: 1.5, worker: 1, driver: 1 } },
 ];
 export const PROD = Object.fromEntries(PRODUCTS.map(p => [p.id, p]));
+export const inSeason = (pid, month) => !PROD[pid].season || PROD[pid].season.includes(month);
+export const SEASON_WANT = 0.05;      // 有陳列當季商品時，每位客人特地想買的機率 × fans
+export const OFF_SEASON_BOOST = 0.15; // 過季還擺在架上的季節商品，順手買的機率打折
 
 export const CAT_NAMES = { cold: '冷藏飲料', shelf: '常溫商品', fresh: '鮮食', frozen: '冰品', hot: '熱食', book: '書報', coffee: '咖啡' };
 
@@ -153,13 +166,15 @@ export const WEATHER = {
   typhoon: { name: '颱風', icon: '🌀', traffic: 0.55, boost: { noodle: 4, battery: 6, water: 3, umbrella: 5 } },
 };
 export const FESTIVALS = [
-  { m: 1, w: 1, name: '元旦連假', traffic: 1.15 },
-  { m: 2, w: 1, name: '春節', traffic: 0.85, boost: { chips: 2, cookie: 2.5, beer: 2, soda: 1.6 } },
-  { m: 2, w: 2, name: '情人節', boost: { choco: 5, dessert: 2, icecream: 1.5 } },
+  { m: 1, w: 1, name: '元旦連假', traffic: 1.15, boost: { luckybag: 2 } },
+  { m: 2, w: 1, name: '春節', traffic: 0.85, boost: { chips: 2, cookie: 2.5, beer: 2, soda: 1.6, luckybag: 3, tangyuan: 1.5 } },
+  { m: 2, w: 2, name: '情人節', boost: { choco: 5, dessert: 2, icecream: 1.5, cocoa: 1.5 } },
+  { m: 2, w: 3, name: '元宵節', boost: { tangyuan: 3 } },
   { m: 4, w: 1, name: '兒童節連假', boost: { chips: 1.8, popsicle: 1.5, soda: 1.4 } },
-  { m: 6, w: 4, name: '期末考週', boost: { coffee: 1.8, energy: 2, noodle: 1.5 } },
-  { m: 9, w: 3, name: '中秋烤肉', boost: { beer: 3, soda: 2.5, tea: 2, tissue: 2, chips: 1.5 } },
-  { m: 12, w: 4, name: '聖誕跨年', traffic: 1.2, boost: { choco: 2, dessert: 2, beer: 1.6, coffee: 1.3 } },
+  { m: 6, w: 4, name: '期末考週', boost: { coffee: 1.8, energy: 2, noodle: 1.5, latesnack: 2 } },
+  { m: 9, w: 3, name: '中秋烤肉', boost: { beer: 3, soda: 2.5, tea: 2, tissue: 2, chips: 1.5, sparkling: 1.5 } },
+  { m: 12, w: 3, name: '冬至', boost: { tangyuan: 3, gingertea: 1.5 } },
+  { m: 12, w: 4, name: '聖誕跨年', traffic: 1.2, boost: { choco: 2, dessert: 2, beer: 1.6, coffee: 1.3, xmascake: 3, giftmini: 3, cocoa: 1.5 } },
 ];
 
 export const DIFFICULTY = {
@@ -170,3 +185,60 @@ export const DIFFICULTY = {
 
 export const RIVAL_NAME = '大鯨超商';
 export const OPEN_COST = 250000; // 裝潢費
+
+// ---------- 任務（第 1 階段留存） ----------
+// metric：用每週結算的哪個數字（都已換算成整週）；kind：sum＝累積到目標、peak＝最高達到目標、cap＝整段期間不能超過目標
+// base：沒有上週數據時，每家店一週的預估值；pay：主要獎勵（cash 現金／rep 全店口碑）；param：要額外指定客群或分類
+// need：要有陳列這個商品才會出這個任務
+export const QUEST_TEMPLATES = {
+  coffee:   { name: '咖啡飄香', text: '賣出 {n} 杯現煮咖啡',   metric: 'coffee', kind: 'sum',  base: 400,    pay: 'cash', need: 'coffee' },
+  revenue:  { name: '業績衝刺', text: '營業額達到 ${n}',       metric: 'rev',    kind: 'sum',  base: 250000, pay: 'cash', money: true },
+  items:    { name: '貨如輪轉', text: '總共賣出 {n} 件商品',   metric: 'items',  kind: 'sum',  base: 6500,   pay: 'cash' },
+  served:   { name: '收銀不停', text: '結帳 {n} 位客人',       metric: 'served', kind: 'sum',  base: 3300,   pay: 'cash' },
+  happy:    { name: '笑容服務', text: '讓 {n} 位客人很滿意',   metric: 'happy',  kind: 'sum',  base: 2400,   pay: 'rep' },
+  stockout: { name: '貨架不空', text: '缺貨不超過 {n} 次',     metric: 'outN',   kind: 'cap',  base: 400,    pay: 'rep' },
+  rep:      { name: '口碑相傳', text: '任一家店口碑達到 {n}',  metric: 'maxRep', kind: 'peak', base: 55,     pay: 'rep' },
+  crowd:    { name: '熟客經營', text: '接待 {n} 位{p}',        metric: 'byType', kind: 'sum',  base: 1200,   pay: 'cash', param: 'type' },
+  category: { name: '主打分類', text: '賣出 {n} 件{p}',        metric: 'byCat',  kind: 'sum',  base: 1500,   pay: 'cash', param: 'cat' },
+};
+export const QUEST_RULES = {
+  weekN: 3,             // 每週幾個週任務
+  weekCash: 0.015,      // 週任務現金＝預估週營收 × 這個比例
+  monthCash: 0.025,     // 月任務現金＝預估月營收 × 這個比例
+  weekRep: 1, monthRep: 3,
+  weekDecor: 5, monthDecor: 20,
+  minCash: 1000,
+  logMax: 20,
+};
+
+// ---------- 圖鑑：分類全部賣過就拿到稱號 ----------
+export const CAT_TITLES = { cold: '冷飲達人', shelf: '雜貨百事通', fresh: '鮮食職人', frozen: '冰品控', hot: '熱食守護者', book: '書報攤主', coffee: '咖啡師' };
+
+// ---------- 成就 ----------
+// stat：比較 achStats() 算出的哪個數字；goal：達到多少；bp：品牌點數；title：拿到的稱號
+export const ACHIEVEMENTS = [
+  { id: 'branch',   name: '開枝散葉', desc: '開第一間分店',           stat: 'maxStores',    goal: 2,        bp: 10, title: '連鎖新秀' },
+  { id: 'profit',   name: '開始賺錢', desc: '有一個月獲利',           stat: 'profitMonths', goal: 1,        bp: 5,  title: '小老闆' },
+  { id: 'rep90',    name: '人氣名店', desc: '任一家店口碑達到 90',    stat: 'maxRep',       goal: 90,       bp: 10, title: '巷口名人' },
+  { id: 'noout',    name: '貨源充足', desc: '有一週完全沒缺貨',       stat: 'noOutWeeks',   goal: 1,        bp: 5,  title: '補貨達人' },
+  { id: 'rivalko',  name: '趕走大鯨', desc: '讓一家對手店關門',       stat: 'rivalsClosed', goal: 1,        bp: 15, title: '捕鯨人' },
+  { id: 'year1',    name: '週年慶',   desc: '經營滿 12 個月',         stat: 'months',       goal: 12,       bp: 20, title: '老字號' },
+  { id: 'chain3',   name: '三店鼎立', desc: '同時擁有 3 家店',        stat: 'maxStores',    goal: 3,        bp: 15, title: '區域霸主' },
+  { id: 'chain6',   name: '巷口便利王', desc: '同時擁有 6 家店',      stat: 'maxStores',    goal: 6,        bp: 30, title: '便利王' },
+  { id: 'rev10m',   name: '千萬營收', desc: '累計營收 1,000 萬',      stat: 'rev',          goal: 10000000, bp: 15, title: '千萬店長' },
+  { id: 'quest10',  name: '使命必達', desc: '完成 10 個任務',         stat: 'questsDone',   goal: 10,       bp: 10, title: '任務達人' },
+  { id: 'collect',  name: '商品百科', desc: '7 個分類的商品全部賣過', stat: 'catsDone',     goal: 7,        bp: 25, title: '圖鑑大師' },
+];
+
+// ---------- 每日簽到（真實日期，獨立存在 meta 存檔） ----------
+// event：在遊戲裡做什麼會算進度；只給裝飾點，沒有現金、沒有離線收益
+export const DAILY_TASKS = [
+  { id: 'run1',   name: '營業 1 週',         event: 'week',  goal: 1, decor: 3 },
+  { id: 'run3',   name: '營業 3 週',         event: 'week',  goal: 3, decor: 6 },
+  { id: 'buy',    name: '進一次貨',          event: 'buy',   goal: 1, decor: 3 },
+  { id: 'price',  name: '調整一次售價',      event: 'price', goal: 1, decor: 3 },
+  { id: 'staff',  name: '排班或調整員工',    event: 'staff', goal: 1, decor: 3 },
+  { id: 'quests', name: '打開任務分頁',      event: 'tab:quest', goal: 1, decor: 2 },
+  { id: 'book',   name: '翻翻圖鑑',          event: 'tab:book',  goal: 1, decor: 2 },
+];
+export const DAILY_RULES = { tasks: 3, checkIn: 5, streakBonus: 1, streakCap: 7 }; // 簽到 5 點＋連續天數 ×1（最多 +7）

@@ -1,11 +1,12 @@
 // 存檔：序列化、驗證、版本升級、損毀備份（不碰 DOM，storage 由外面傳進來，可以直接用 node 測試）
-import { PROD, PRODUCTS, FIXTURES, DISTRICTS, TRAITS, WEATHER, DIFFICULTY, CUSTOMER_TYPES } from './data.js';
+import { PROD, PRODUCTS, FIXTURES, DISTRICTS, TRAITS, WEATHER, DIFFICULTY, CUSTOMER_TYPES, CAT_NAMES, QUEST_TEMPLATES, ACHIEVEMENTS } from './data.js';
+import { fillDefaults, checkAchievements, blankTotals, DEPART_WHY, DEPART_MAX } from './progress.js';
 
 const STAT_KEYS = ['cust', 'closed', 'served', 'rev', 'outN', 'outLost', 'queueN', 'queueLost', 'spoil'];
 const blankStats = () => Object.fromEntries(STAT_KEYS.map(k => [k, 0]));
 
 export const SAVE_KEY = 'xiangkou-3d-save-v2';
-export const SAVE_VERSION = 4;
+export const SAVE_VERSION = 5;
 
 // ---------- 版本升級：MIGRATIONS[n] 把第 n 版改成第 n+1 版 ----------
 const MIGRATIONS = {
@@ -22,6 +23,33 @@ const MIGRATIONS = {
   3(s) {
     s.overdraft = false; s.rival.cool = 0; s.stats = blankStats(); s.lastStats = null;
     s.staff.forEach(p => { p.warned = false; });
+  },
+  // v4 → v5：留存系統（任務、圖鑑、成就、裝飾、員工生涯……）與 8 種季節商品。
+  // 之後階段要用的欄位也在這裡一次補齊；能從舊資料推算的就推算，其餘給預設值
+  4(s) {
+    const T = (s.totals ??= blankTotals());
+    const H = Array.isArray(s.history) ? s.history : [];
+    T.rev = H.reduce((a, h) => a + (Number.isFinite(h?.rev) ? h.rev : 0), 0) + (Number.isFinite(s.ledger?.rev) ? s.ledger.rev : 0);
+    T.weeks = Number.isInteger(s.day) ? s.day : 0;
+    T.profitMonths = H.filter(h => h?.profit > 0).length;
+    T.maxStores = Math.max(s.stores.length, ...H.map(h => Number.isInteger(h?.stores) ? h.stores : 0));
+    // 圖鑑：現在有陳列的商品，首次上架算在它所在最早開的店；上次賣量當作最佳週銷量的下限
+    if (!s.collection) {
+      s.collection = {};
+      PRODUCTS.forEach(p => {
+        const w = (Number.isFinite(s.lastSold?.[p.id]) ? s.lastSold[p.id] : 0) * 7;
+        const opened = s.stores.filter(st => st.fixtures.some(f => f.slots.includes(p.id))).map(st => Number.isInteger(st.opened) ? st.opened : T.weeks);
+        s.collection[p.id] = { sold: w, best: w, out: 0, first: opened.length ? Math.min(...opened) : -1 };
+      });
+    }
+    // 各店累計：營業週數＝開張到現在；營收依營業週數比例分攤總營收（舊檔沒有分店紀錄，只能估）
+    const wk = s.stores.map(st => Math.max(0, T.weeks - (Number.isInteger(st.opened) ? st.opened : T.weeks)));
+    const wsum = wk.reduce((a, b) => a + b, 0);
+    s.stores.forEach((st, i) => { st.life ??= { rev: wsum ? Math.round(T.rev * wk[i] / wsum) : 0, weeks: wk[i] }; });
+    s.staff.forEach(p => { p.career ??= { joined: Math.max(0, T.weeks - (Number.isInteger(p.days) ? p.days : 0)), weeks: Number.isInteger(p.days) ? p.days : 0, xp: 0, lv: 1 }; });
+    s.tutorial ??= { step: 0, done: true, seen: [] }; // 老玩家不用再看教學
+    fillDefaults(s); // 其餘欄位、應徵者、新商品的售價與倉庫
+    checkAchievements(s); // 已經符合的成就直接給（品牌點數也跟著補）
   },
 };
 export function migrate(s) {
@@ -45,6 +73,8 @@ class SaveError extends Error {}
 const need = (ok, what) => { if (!ok) throw new SaveError(`存檔內容不正確：${what}`); };
 const uniq = (list, what) => need(new Set(list).size === list.length, what + '重複');
 
+const str = (v, max = 40) => typeof v === 'string' && v.length <= max;
+const intMap = (o, table, a = 0, b = Infinity) => isObj(o) && Object.entries(o).every(([k, v]) => has(table, k) && int(v, a, b));
 function checkStaff(p, where) {
   need(isObj(p) && ID.test(p.id) && typeof p.name === 'string', `${where}資料`);
   ['sta', 'spd', 'fri', 'care'].forEach(k => need(int(p[k], 1, 5), `${where}${p.name}的能力`));
@@ -52,11 +82,14 @@ function checkStaff(p, where) {
   need(p.expect > 0, `${where}${p.name}的期望薪資`);
   need(p.trait === null || has(TRAITS, p.trait), `${where}${p.name}的個性`);
   need(isObj(p.look) && COLOR.test(p.look.hair) && COLOR.test(p.look.skin), `${where}${p.name}的外觀`);
+  const c = p.career;
+  need(isObj(c) && int(c.joined, -1) && int(c.weeks, 0) && int(c.xp, 0) && int(c.lv, 1, 10), `${where}${p.name}的資歷`);
 }
 function checkStore(st, lotIds, staffIds) {
   need(isObj(st) && ID.test(st.id) && lotIds.has(st.lotId), '店面位置');
   need(int(st.w, 4, 30) && int(st.d, 4, 30) && int(st.door, 0, st.w - 2), '店面尺寸');
   need(num(st.rep), '店面口碑');
+  need(isObj(st.life) && num(st.life.rev) && st.life.rev >= 0 && int(st.life.weeks, 0), '店面累計');
   need(isObj(st.prices) && PRODUCTS.every(p => num(st.prices[p.id]) && st.prices[p.id] > 0), '商品售價');
   need(Array.isArray(st.schedule) && st.schedule.length === 3 && st.schedule.every(sh => Array.isArray(sh) && sh.every(id => staffIds.has(id))), '排班');
   need(Array.isArray(st.fixtures), '陳列設備');
@@ -102,7 +135,44 @@ export function validate(s) {
   need(isObj(s.rival) && num(s.rival.cash) && int(s.rival.cool, 0) && Array.isArray(s.rival.stores), '對手');
   s.rival.stores.forEach(r => need(isObj(r) && lotIds.has(r.lotId) && num(r.rep) && num(r.price) && num(r.weak), '對手店面'));
   uniq([...s.stores, ...s.rival.stores].map(x => x.lotId), '地塊佔用');
+  checkProgress(s);
   return s;
+}
+// ---------- 留存欄位 ----------
+const METRIC_KEYS = ['stores', 'rev', 'items', 'served', 'cust', 'happy', 'outN', 'coffee', 'maxRep'];
+function questOk(q, scope) {
+  if (!isObj(q) || !int(q.id, 0) || !has(QUEST_TEMPLATES, q.tpl) || q.scope !== scope) return false;
+  const T = QUEST_TEMPLATES[q.tpl];
+  const paramOk = T.param === 'type' ? typeof q.param === 'string' && has(CUSTOMER_TYPES, q.param)
+    : T.param === 'cat' ? typeof q.param === 'string' && has(CAT_NAMES, q.param) : q.param === null;
+  return paramOk && num(q.target) && q.target >= 0 && num(q.prog) && q.prog >= 0 && int(q.start, 0) && int(q.end, q.start)
+    && (scope === 'month' || q.end === q.start) && q.end - q.start < 4 && int(q.cash, 0) && num(q.rep) && q.rep >= 0 && int(q.decor, 0);
+}
+function checkProgress(s) {
+  const Q = s.quests;
+  need(isObj(Q) && Array.isArray(Q.week) && Array.isArray(Q.month) && Array.isArray(Q.log) && int(Q.n, 0), '任務');
+  need(Q.week.length <= 6 && Q.week.every(q => questOk(q, 'week')) && Q.month.length <= 2 && Q.month.every(q => questOk(q, 'month')), '任務內容');
+  uniq([...Q.week, ...Q.month].map(q => q.id), '任務編號');
+  need([...Q.week, ...Q.month].every(q => q.id < Q.n), '任務編號');
+  need(Q.log.length <= 50 && Q.log.every(x => isObj(x) && str(x.t, 200) && typeof x.ok === 'boolean' && int(x.day, 0)), '任務紀錄');
+  need(Q.last === null || (isObj(Q.last) && METRIC_KEYS.every(k => num(Q.last[k]) && Q.last[k] >= 0) && keysIn(Q.last.byType, CUSTOMER_TYPES) && keysIn(Q.last.byCat, CAT_NAMES)), '任務基準');
+  need(isObj(s.collection) && Object.keys(s.collection).every(k => has(PROD, k)), '圖鑑');
+  need(PRODUCTS.every(p => { const c = s.collection[p.id]; return isObj(c) && int(c.sold, 0) && int(c.best, 0) && c.best <= c.sold && int(c.out, 0) && int(c.first, -1); }), '圖鑑紀錄');
+  const ACH = Object.fromEntries(ACHIEVEMENTS.map(a => [a.id, a]));
+  need(intMap(s.achievements, ACH, 0), '成就');
+  need(int(s.brandPoints, 0) && (s.title === null || str(s.title, 20)), '品牌點數與稱號');
+  const D = s.decor;
+  need(isObj(D) && int(D.points, 0) && Array.isArray(D.owned) && D.owned.every(x => typeof x === 'string' && ID.test(x)) && isObj(D.placed)
+    && Object.entries(D.placed).every(([k, v]) => ID.test(k) && Array.isArray(v) && v.every(x => typeof x === 'string' && ID.test(x))), '裝飾');
+  need(int(s.seasonCoins, 0), '季節代幣');
+  need(isObj(s.stamps) && int(s.stamps.count, 0) && int(s.stamps.redeemed, 0), '集點');
+  need(isObj(s.tutorial) && int(s.tutorial.step, 0) && typeof s.tutorial.done === 'boolean' && Array.isArray(s.tutorial.seen) && s.tutorial.seen.every(x => str(x)), '教學進度');
+  need(s.challenge === null || (isObj(s.challenge) && str(s.challenge.id) && ID.test(s.challenge.id)), '挑戰');
+  need(intMap(s.districtTitles, DISTRICTS, 0, 10), '地段稱號');
+  need(Array.isArray(s.hallOfFame) && s.hallOfFame.length <= 50 && s.hallOfFame.every(h => isObj(h) && str(h.name, 40)), '名人堂');
+  need(Array.isArray(s.departed) && s.departed.length <= DEPART_MAX && s.departed.every(d => isObj(d) && ID.test(d.id) && str(d.name) && num(d.days) && has(DEPART_WHY, d.why) && int(d.day, 0)), '離職名單');
+  const T = s.totals;
+  need(isObj(T) && Object.keys(blankTotals()).every(k => num(T[k]) && T[k] >= 0), '累計紀錄');
 }
 function tidy(s) {
   s.stores.forEach(st => { if (st.last && !lastOk(st.last)) st.last = null; });

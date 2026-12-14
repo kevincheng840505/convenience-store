@@ -1,8 +1,9 @@
 // 介面與遊戲流程
 import * as G from './sim.js';
-import { CUSTOMER_TYPES, PRODUCTS, PROD, FIXTURES, CAT_NAMES, DISTRICTS, TRAITS, SHIFTS, MIN_WAGE, WEATHER, DIFFICULTY, RIVAL_NAME, TIER_MULT } from './data.js';
+import { CUSTOMER_TYPES, PRODUCTS, PROD, FIXTURES, CAT_NAMES, DISTRICTS, TRAITS, SHIFTS, MIN_WAGE, WEATHER, DIFFICULTY, RIVAL_NAME, TIER_MULT, ACHIEVEMENTS, QUEST_TEMPLATES } from './data.js';
 import { World, heatFromReplay } from './render3d.js';
 import { SAVE_KEY, serialize, parseSave, loadSave, corruptKeys } from './save.js';
+import * as M from './meta.js';
 
 const QUALITY = 'xiangkou-3d-quality';
 let S = null;
@@ -15,6 +16,16 @@ const stars = (n) => '★'.repeat(n) + '☆'.repeat(5 - n);
 const MOOD = { happy: '😄 很滿意', ok: '🙂 還可以', pricey: '💸 嫌貴', out: '😞 缺貨', angry: '💢 排太久', none: '😐 沒想要的' };
 
 function save() { try { localStorage.setItem(SAVE_KEY, serialize(S)); } catch (e) { /* 沒有 localStorage 也能玩 */ } }
+// 每日簽到（獨立的 meta 存檔，跟著真實日期）
+const memStore = { getItem: () => null, setItem() {} };
+const metaStorage = () => { try { return localStorage; } catch (e) { return memStore; } };
+const META = M.loadMeta(metaStorage());
+function metaSave() { M.saveMeta(metaStorage(), META); }
+function metaTrack(event, n = 1) {
+  const done = M.track(META, M.dateKey(), event, n); metaSave();
+  done.forEach(T => toast(`📅 每日任務「${T.name}」完成，到簽到領裝飾點`));
+}
+const seasonText = (p) => p.season ? `${p.season.join('、')} 月` : '';
 function load() { try { return loadSave(localStorage); } catch (e) { return { status: 'none' }; } }
 function corruptList() { try { return corruptKeys(localStorage); } catch (e) { return []; } }
 function download(name, text) {
@@ -133,7 +144,7 @@ function title() {
   $('#import').onclick = () => $('#importFile').click();
   $('#importFile').onchange = (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) importSave(f, !!has); };
 }
-function resume(state) { S = state; $('#modal').classList.remove('show'); ui.sel = 0; ui.lot = null; ui.fix = null; ui.replays = {}; S.stores.length ? showStore() : showCity(); }
+function resume(state) { S = state; G.ensureQuests(S); $('#modal').classList.remove('show'); ui.sel = 0; ui.lot = null; ui.fix = null; ui.replays = {}; S.stores.length ? showStore() : showCity(); }
 async function importSave(file, overwrite) {
   let r; try { r = parseSave(await file.text()); } catch (e) { r = { ok: false, error: '檔案讀不出來' }; }
   if (!r.ok) { toast('⚠️ 匯入失敗：' + r.error); return; } // 匯入失敗不影響原本的進度
@@ -156,6 +167,7 @@ function headerHtml() {
     <div class="stat">🏪 ${S.stores.length} 家・👥 ${S.staff.length} 人</div>
     ${S.lossStreak ? '<div class="stat">⚠️ 上月虧損</div>' : ''}
     <div class="sp"></div>
+    <button id="daily" title="每日簽到與每日任務（只給裝飾點）">📅 簽到${META.last === M.dateKey() ? '' : ' <b class="neg">●</b>'} 🔥${M.streakNow(META, M.dateKey())}</button>
     <button id="toCity" class="${ui.view === 'city' ? 'on' : ''}">🗺️ 城市</button>
     ${S.stores.length ? `<select id="pickStore" aria-label="選擇店面">${S.stores.map((st, i) => `<option value="${i}" ${i === ui.sel ? 'selected' : ''}>${esc(G.storeName(S, st))}</option>`).join('')}</select><button id="toStore" class="${ui.view === 'store' ? 'on' : ''}">🏪 店內</button>` : ''}
     <button id="quality" title="低畫質：關閉陰影與櫃內燈光，舊電腦或手機比較順">畫質：${W3.quality === 'low' ? '低' : '高'}</button><button id="help">說明</button><button id="home">標題</button>`;
@@ -169,6 +181,7 @@ function bindHeader() {
     $('#quality').textContent = `畫質：${W3.quality === 'low' ? '低' : '高'}`;
   };
   $('#help').onclick = help;
+  $('#daily').onclick = dailyModal;
   $('#home').onclick = async () => { if (!ui.running && await modal('回標題', '進度已自動存檔。', [{ t: '取消' }, { t: '回標題', primary: true }])) title(); };
 }
 
@@ -220,12 +233,15 @@ function renderSide() {
     el.innerHTML = `<div class="tabs citybar"><span class="tabname">${ui.lot ? '📍 地段資訊' : '🗺️ 城市地圖'}</span>${grip}</div><div class="body">${cityPanel()}</div>`;
     bindCity(); bindGrip(); return;
   }
-  const tabs = [['fixture', '陳列'], ['stock', '進貨'], ['price', '價格'], ['staff', '員工'], ['report', '報表']];
+  const tabs = [['fixture', '陳列'], ['stock', '進貨'], ['price', '價格'], ['staff', '員工'], ['report', '報表'], ['quest', '任務'], ['book', '圖鑑']];
   el.innerHTML = `<div class="tabs">${tabs.map(([k, n]) => `<button data-t="${k}" class="${ui.tab === k && (ui.sheet || !ui.mobile) ? 'on' : ''}">${n}</button>`).join('')}${grip}</div><div class="body" id="sideBody"></div>`;
-  el.querySelectorAll('[data-t]').forEach(b => b.onclick = () => { ui.tab = b.dataset.t; if (ui.mobile && !ui.sheet) { ui.sheet = true; return refresh(); } renderSide(); });
+  el.querySelectorAll('[data-t]').forEach(b => b.onclick = () => {
+    ui.tab = b.dataset.t; if (ui.tab === 'quest' || ui.tab === 'book') metaTrack('tab:' + ui.tab);
+    if (ui.mobile && !ui.sheet) { ui.sheet = true; return refresh(); } renderSide();
+  });
   bindGrip();
   const body = $('#sideBody'); const st0 = body.scrollTop;
-  body.innerHTML = { fixture: fixturePanel, stock: stockPanel, price: pricePanel, staff: staffPanel, report: reportPanel }[ui.tab]();
+  body.innerHTML = { fixture: fixturePanel, stock: stockPanel, price: pricePanel, staff: staffPanel, report: reportPanel, quest: questPanel, book: bookPanel }[ui.tab]();
   bindSide(body); body.scrollTop = st0;
 }
 
@@ -309,7 +325,9 @@ function fixtureTags(st, f) {
   return tags;
 }
 function slotOptions(F, cur) {
-  return `<option value="">（空著）</option>` + PRODUCTS.filter(p => F.cats.includes(p.cat)).map(p => `<option value="${p.id}" ${p.id === cur ? 'selected' : ''}>${p.name}（${p.cost}→${p.ref}）</option>`).join('');
+  // 過季的季節商品不能新擺上去（已經擺著的照樣顯示）
+  return `<option value="">（空著）</option>` + PRODUCTS.filter(p => F.cats.includes(p.cat) && (G.inSeason(p.id, S.month) || p.id === cur))
+    .map(p => `<option value="${p.id}" ${p.id === cur ? 'selected' : ''}>${p.name}（${p.cost}→${p.ref}）${p.season ? (G.inSeason(p.id, S.month) ? '🎐季節限定' : '・過季') : ''}</option>`).join('');
 }
 function slotRow(f, i) {
   const F = FIXTURES[f.type]; const pid = f.slots[i];
@@ -331,9 +349,13 @@ function fixturePanel() {
 // 進貨
 function stockRow(p, on) {
   const sug = on ? G.suggest(S, p.id) : 0;
-  return `<tr class="${on ? '' : 'off'}"><td class="l">${p.name}${p.perish ? ' 🥚' : p.dayEnd ? ' 🔥' : ''}</td><td>${p.cost}</td><td>${S.warehouse[p.id]}</td><td>${S.lastSold?.[p.id] ?? '-'}</td><td class="${S.lastMissed?.[p.id] ? 'neg' : ''}">${S.lastMissed?.[p.id] || '-'}</td>
+  const off = !G.inSeason(p.id, S.month);
+  if (off) return `<tr class="off"><td class="l">${p.name} <span class="tag">過季</span></td><td>${p.cost}</td><td>${S.warehouse[p.id]}</td><td>${S.lastSold?.[p.id] ?? '-'}</td><td>-</td><td class="l"><span class="hint">${seasonText(p)}才進得到貨</span></td></tr>`;
+  return `<tr class="${on ? '' : 'off'}"><td class="l">${p.name}${p.perish ? ' 🥚' : p.dayEnd ? ' 🔥' : ''}${p.season ? ` <span class="tag" title="當季：${seasonText(p)}">🎐季節限定</span>` : ''}</td><td>${p.cost}</td><td>${S.warehouse[p.id]}</td><td>${S.lastSold?.[p.id] ?? '-'}</td><td class="${S.lastMissed?.[p.id] ? 'neg' : ''}">${S.lastMissed?.[p.id] || '-'}</td>
     <td class="l">${on ? `<button class="small" data-buy="${p.id}" data-q="20">+20</button> <button class="small" data-buy="${p.id}" data-q="100">+100</button>${sug ? ` <button class="small green" data-buy="${p.id}" data-q="${sug}">補${sug}</button>` : ''}` : '<span class="hint">沒陳列</span>'}</td></tr>`;
 }
+// 過季又沒擺、倉庫也沒有的季節商品就不列出來
+const stockVisible = (p, sold) => G.inSeason(p.id, S.month) || sold.has(p.id) || S.warehouse[p.id] > 0;
 function stockPanel() {
   const sold = G.soldEverywhere(S); const used = G.whUsed(S);
   const cats = [...new Set(PRODUCTS.map(p => p.cat))];
@@ -341,14 +363,15 @@ function stockPanel() {
     <div class="row">${G.fmt(used)} / ${G.fmt(S.whCap)} <span class="bar" style="width:140px"><i style="width:${used / S.whCap * 100}%"></i></span><button class="small" id="whup">擴建 +3000（${G.fmt(G.whUpCost(S))}）</button></div>
     <div class="row"><button class="primary" id="auto">🚚 一鍵補貨</button><span class="hint">所有分店共用。建議量 ≈ 上次賣量＋缺貨，並考慮天氣節慶。鮮食每天會壞 35%，熱食打烊就丟。</span></div>
     <table class="grid"><tr><th class="l">商品</th><th>進價</th><th>倉庫</th><th>上次賣</th><th>缺貨</th><th class="l">進貨</th></tr>
-    ${cats.map(c => `<tr><td class="l" colspan="6"><span class="chip">${CAT_NAMES[c]}</span></td></tr>` + PRODUCTS.filter(p => p.cat === c).map(p => stockRow(p, sold.has(p.id))).join('')).join('')}</table>`;
+    ${cats.map(c => `<tr><td class="l" colspan="6"><span class="chip">${CAT_NAMES[c]}</span></td></tr>` + PRODUCTS.filter(p => p.cat === c && stockVisible(p, sold)).map(p => stockRow(p, sold.has(p.id))).join('')).join('')}</table>
+    <p class="hint">🎐 季節商品只有當季進得到貨，擺在架上會吸引客人特地來買；過季商品不顯示，除非架上或倉庫還有。</p>`;
 }
 
 // 價格
 function priceRow(st, p, on) {
   const face = (r) => r <= 1.0 ? '😄' : r <= 1.15 ? '🙂' : r <= 1.3 ? '🤔' : '😠';
   const pr = st.prices[p.id]; const r = pr / p.ref;
-  return `<tr class="${on ? '' : 'off'}"><td class="l">${p.name}</td><td>${p.cost}</td><td>${p.ref}</td>
+  return `<tr class="${on ? '' : 'off'}"><td class="l">${p.name}${p.season ? ' 🎐' : ''}</td><td>${p.cost}</td><td>${p.ref}</td>
       <td><input type="number" data-price="${p.id}" value="${pr}" min="1" style="width:62px" aria-label="${p.name}售價"></td><td class="${pr - p.cost < p.cost * 0.15 ? 'neg' : ''}">${Math.round((pr - p.cost) / pr * 100)}%</td><td>${face(r)}</td></tr>`;
 }
 function pricePanel() {
@@ -357,7 +380,7 @@ function pricePanel() {
     <p class="hint">每家店分開定價。學生、住戶對價錢很敏感；高收入住戶不太在意。整體越便宜，來的人越多。</p>
     <div class="row">整體價格指數 <b>${Math.round(G.priceIndex(st) * 100)}%</b><button class="small" data-all="1">全部＝行情</button><button class="small" data-all="1.1">＋10%</button><button class="small" data-all="1.2">＋20%</button>${S.stores.length > 1 ? '<button class="small" id="copyPrice">套用到所有店</button>' : ''}</div>
     <table class="grid"><tr><th class="l">商品</th><th>進價</th><th>行情</th><th>售價</th><th>毛利</th><th></th></tr>
-    ${PRODUCTS.map(p => priceRow(st, p, shown.has(p.id))).join('')}</table>`;
+    ${PRODUCTS.filter(p => !p.season || G.inSeason(p.id, S.month) || shown.has(p.id)).map(p => priceRow(st, p, shown.has(p.id))).join('')}</table>`;
 }
 
 // 員工
@@ -415,8 +438,63 @@ function reportPanel() {
     <h4>事件</h4><div class="hint" style="line-height:1.7">${S.log.slice(0, 20).map(esc).join('<br>') || '—'}</div>`;
 }
 
+// 任務
+function questCard(q) {
+  const T = QUEST_TEMPLATES[q.tpl]; const left = q.end - S.day + 1; const cap = T.kind === 'cap';
+  const show = (v) => T.money ? money(v) : G.fmt(v);
+  return `<div class="card"><b>${esc(G.questTitle(q))}</b> <span class="tag">${left <= 1 ? '本週結算' : `剩 ${left} 週`}</span><br>${esc(G.questText(q))}<br>
+    <span class="bar ${cap ? 'cap' : ''}" style="width:160px"><i style="width:${G.questRatio(q) * 100}%"></i></span> ${show(q.prog)}／${show(q.target)}${cap ? '（上限）' : ''}<br>
+    <span class="hint">獎勵：${G.rewardText(q)}</span></div>`;
+}
+function dailyBox() {
+  const today = M.dateKey(); M.rollover(META, today);
+  const ts = META.tasks.map(M.taskInfo);
+  return `<div class="box"><b>📅 每日簽到</b>　連續 <b>${M.streakNow(META, today)}</b> 天・最高 ${META.best} 天・裝飾點 ${META.decor}<br>
+    ${ts.map(t => `${t.claimed ? '✅' : t.done ? '🎁' : '⬜'} ${t.name}（${t.n}/${t.goal}）`).join('　')}<div class="row"><button class="small" id="dailyOpen">${META.last === today ? '查看每日任務' : '簽到'}</button></div></div>`;
+}
+function questPanel() {
+  G.ensureQuests(S);
+  const Q = S.quests;
+  return `<h3>🎯 任務</h3><p class="hint">每週 3 個週任務、每月 1 個月任務，目標依店數和上週表現調整。完成給現金或口碑，還有裝飾點（目前 ${S.decor.points} 點）。</p>
+    <h4>本週任務</h4>${Q.week.map(questCard).join('') || '<p class="hint">開店後就會有任務。</p>'}
+    <h4>本月任務</h4>${Q.month.map(questCard).join('') || '<p class="hint">—</p>'}
+    ${dailyBox()}
+    <h4>最近紀錄（完成 ${S.totals.questsDone}・失敗 ${S.totals.questsFailed}）</h4><div class="hint" style="line-height:1.7">${Q.log.map(x => `${x.ok ? '✅' : '❌'} ${G.dayLabel(x.day)} ${esc(x.t)}`).join('<br>') || '—'}</div>`;
+}
+// 圖鑑與成就
+function bookPanel() {
+  const c = S.collection; const cats = G.catProgress(S); const st = G.achStats(S);
+  const titles = G.allTitles(S);
+  const catBox = (k) => `<tr><td class="l" colspan="5"><span class="chip">${k.name}</span> ${k.sold}/${k.total}${k.done ? ` <span class="tag">🏅 ${k.title}</span>` : ` <span class="hint">全部賣過得「${k.title}」</span>`}</td></tr>`
+    + PRODUCTS.filter(p => p.cat === k.cat).map(p => { const e = c[p.id]; return `<tr class="${e.sold ? '' : 'off'}"><td class="l">${e.sold ? '' : '❔ '}${p.name}${p.season ? ' 🎐' : ''}</td><td>${G.fmt(e.sold)}</td><td>${G.fmt(e.best)}</td><td class="${e.out ? 'neg' : ''}">${e.out ? G.fmt(e.out) : '-'}</td><td>${e.first >= 0 ? G.dayLabel(e.first) : '-'}</td></tr>`; }).join('');
+  const ach = (a) => { const got = S.achievements[a.id] != null; const v = Math.min(st[a.stat], a.goal);
+    return `<div class="card">${got ? '🏆' : '⬜'} <b>${a.name}</b> <span class="hint">${a.desc}</span>${got ? ` <span class="tag">${G.dayLabel(S.achievements[a.id])} 達成</span>` : ''}<br>
+      ${got ? '' : `<span class="bar" style="width:120px"><i style="width:${v / a.goal * 100}%"></i></span> ${G.fmt(v)}／${G.fmt(a.goal)}　`}<span class="hint">稱號「${a.title}」・品牌點數 +${a.bp}</span></div>`; };
+  return `<h3>📖 圖鑑與成就</h3>
+    <div class="kv"><div>品牌等級</div><div>Lv ${G.brandLevel(S)}（品牌點數 ${S.brandPoints}）</div><div>裝飾點</div><div>${S.decor.points}</div>
+    ${S.stores.map(x => `<div>${esc(G.storeName(S, x).split('（')[0])}</div><div>Lv ${G.storeLevel(x)}・累計 ${money(x.life.rev)}</div>`).join('')}</div>
+    <h4>稱號（${titles.length}）</h4><div>${titles.map(t => `<span class="tag">${esc(t)}</span>`).join('') || '<span class="hint">還沒有稱號。</span>'}</div>
+    <h4>成就（${ACHIEVEMENTS.filter(a => S.achievements[a.id] != null).length}/${ACHIEVEMENTS.length}）</h4>${ACHIEVEMENTS.map(ach).join('')}
+    <h4>商品圖鑑（${cats.reduce((a, k) => a + k.sold, 0)}/${PRODUCTS.length}）</h4>
+    <table class="grid"><tr><th class="l">商品</th><th>累計賣出</th><th>最佳週</th><th>缺貨</th><th>首次上架</th></tr>${cats.map(catBox).join('')}</table>
+    <p class="hint">數量都換算成整週。🎐 是季節商品，只有當季能進貨。</p>`;
+}
+// 每日簽到視窗（真實日期）
+function dailyModal() {
+  const today = M.dateKey(); M.rollover(META, today); metaSave();
+  const signed = META.last === today; const next = M.checkInReward(signed ? META.streak : M.streakNow(META, today) + 1);
+  modal('📅 每日簽到', `<p>連續簽到 <b>${M.streakNow(META, today)}</b> 天（最高 ${META.best} 天，共 ${META.total} 天）・累積裝飾點 <b>${META.decor}</b></p>
+    <div class="row"><button class="primary" id="checkIn" ${signed ? 'disabled' : ''}>${signed ? '今天已簽到' : `簽到 +${next} 裝飾點`}</button><span class="hint">連續簽到每天多 1 點（最多 +7）；斷一天就重新算。</span></div>
+    <h4>今日任務（每天換一組）</h4>
+    ${META.tasks.map(M.taskInfo).map(t => `<div class="card">${t.claimed ? '✅' : t.done ? '🎁' : '⬜'} <b>${t.name}</b>　${t.n}/${t.goal}　<span class="hint">裝飾點 +${t.decor}</span>
+      ${t.done && !t.claimed ? `<button class="small green" data-claim="${t.id}">領取</button>` : ''}</div>`).join('')}
+    <p class="hint">簽到與每日任務只給裝飾點（之後可以用來佈置店面），沒有現金，也不會因為沒上線而累積收益。</p>`, [{ t: '關閉', primary: true }]).then(() => refresh());
+  $('#checkIn').onclick = () => { const r = M.checkIn(META, today); metaSave(); toast(r.ok ? `簽到成功！連續 ${r.streak} 天，裝飾點 +${r.decor}` : '⚠️ ' + r.error); dailyModal(); };
+  $('#modal').querySelectorAll('[data-claim]').forEach(b => b.onclick = () => { const r = M.claimTask(META, today, b.dataset.claim); metaSave(); toast(r.ok ? `裝飾點 +${r.decor}` : '⚠️ ' + r.error); dailyModal(); });
+}
+
 // 各面板的按鈕；沒顯示的面板自然選不到東西
-function bindSide(b) { const st = store(); bindFixture(b, st); bindStock(b); bindPrice(b, st); bindStaff(b, st); }
+function bindSide(b) { const st = store(); bindFixture(b, st); bindStock(b); bindPrice(b, st); bindStaff(b, st); if ($('#dailyOpen')) $('#dailyOpen').onclick = dailyModal; }
 function bindFixture(b, st) {
   b.querySelectorAll('[data-slot]').forEach(s => s.onchange = () => { G.setSlot(S, st, ui.fix, +s.dataset.slot, s.value); save(); redrawStore(); refresh(); });
   b.querySelectorAll('[data-fix]').forEach(x => x.onclick = () => { ui.fix = x.dataset.fix; redrawStore(); refresh(); });
@@ -430,19 +508,20 @@ function bindFixture(b, st) {
   });
 }
 function bindStock(b) {
-  b.querySelectorAll('[data-buy]').forEach(x => x.onclick = () => act(G.buy(S, x.dataset.buy, +x.dataset.q)));
-  if ($('#auto')) $('#auto').onclick = () => { const r = G.autoBuy(S); act(r.msg, r.spent ? `🚚 進貨花了 ${money(r.spent)}` : '目前不用補貨'); };
+  b.querySelectorAll('[data-buy]').forEach(x => x.onclick = () => { const e = G.buy(S, x.dataset.buy, +x.dataset.q); if (!e) metaTrack('buy'); act(e); });
+  if ($('#auto')) $('#auto').onclick = () => { const r = G.autoBuy(S); if (r.spent) metaTrack('buy'); act(r.msg, r.spent ? `🚚 進貨花了 ${money(r.spent)}` : '目前不用補貨'); };
   if ($('#whup')) $('#whup').onclick = () => act(G.upgradeWarehouse(S), '倉庫擴建完成');
 }
 function bindPrice(b, st) {
-  b.querySelectorAll('[data-price]').forEach(i => i.onchange = () => { const p = PROD[i.dataset.price]; st.prices[p.id] = G.clamp(Math.round(+i.value || p.ref), 1, p.ref * 3); act(); });
-  b.querySelectorAll('[data-all]').forEach(x => x.onclick = () => { PRODUCTS.forEach(p => st.prices[p.id] = Math.round(p.ref * +x.dataset.all)); act(); });
+  b.querySelectorAll('[data-price]').forEach(i => i.onchange = () => { const p = PROD[i.dataset.price]; st.prices[p.id] = G.clamp(Math.round(+i.value || p.ref), 1, p.ref * 3); metaTrack('price'); act(); });
+  b.querySelectorAll('[data-all]').forEach(x => x.onclick = () => { PRODUCTS.forEach(p => st.prices[p.id] = Math.round(p.ref * +x.dataset.all)); metaTrack('price'); act(); });
   if ($('#copyPrice')) $('#copyPrice').onclick = () => { S.stores.forEach(o => o.prices = { ...st.prices }); act(null, '已套用到所有店'); };
 }
 function bindStaff(b, st) {
-  b.querySelectorAll('[data-shift]').forEach(s => s.onchange = () => { if (s.value) act(G.toggleShift(S, st, +s.dataset.shift, s.value)); });
-  b.querySelectorAll('[data-unshift]').forEach(x => x.onclick = () => act(G.toggleShift(S, st, +x.dataset.unshift, x.dataset.p)));
-  b.querySelectorAll('[data-wage]').forEach(i => i.onchange = () => { const p = S.staff.find(q => q.id === i.dataset.wage); p.wage = Math.max(MIN_WAGE, Math.round(+i.value || p.wage)); act(null, `${p.name} 時薪調成 $${p.wage}`); });
+  const staffAct = (e, ok) => { if (!e) metaTrack('staff'); act(e, ok); };
+  b.querySelectorAll('[data-shift]').forEach(s => s.onchange = () => { if (s.value) staffAct(G.toggleShift(S, st, +s.dataset.shift, s.value)); });
+  b.querySelectorAll('[data-unshift]').forEach(x => x.onclick = () => staffAct(G.toggleShift(S, st, +x.dataset.unshift, x.dataset.p)));
+  b.querySelectorAll('[data-wage]').forEach(i => i.onchange = () => { const p = S.staff.find(q => q.id === i.dataset.wage); p.wage = Math.max(MIN_WAGE, Math.round(+i.value || p.wage)); staffAct(null, `${p.name} 時薪調成 $${p.wage}`); });
   b.querySelectorAll('[data-train]').forEach(x => x.onclick = () => act(G.train(S, x.dataset.train, x.dataset.k), '訓練完成'));
   b.querySelectorAll('[data-bonus]').forEach(x => x.onclick = () => act(G.bonus(S, x.dataset.bonus), '店員很開心！'));
   b.querySelectorAll('[data-fire]').forEach(x => x.onclick = async () => { const p = S.staff.find(q => q.id === x.dataset.fire); if (await modal('解雇', `確定請 ${esc(p.name)} 走路？`, [{ t: '取消' }, { t: '解雇', primary: true }])) { G.fireStaff(S, p.id); act(); } });
@@ -480,7 +559,7 @@ async function startDay() {
   if (bad.length && await modal('出發前確認', `<p>有店還沒準備好：</p><ul>${bad.map(st => `<li>${esc(G.storeName(S, st))}</li>`).join('')}</ul><p class="hint">沒排班的時段會關門，配置有問題的設備不會賣東西。</p>`, [{ t: '回去處理' }, { t: '照樣開門', primary: true }]) !== 1) return;
   setTool(null);
   const { report, month, replays } = G.simulateDay(S);
-  ui.replays = replays; save();
+  ui.replays = replays; save(); metaTrack('week');
   if (ui.view !== 'store') showStore();
   ui.running = true; if (ui.mobile) ui.sheet = false; if (ui.speed === 'skip') ui.speed = 1; refresh();
   const st = store(); const rp = replays[st.id]; const R = report.stores.find(r => r.id === st.id);
@@ -554,7 +633,10 @@ function help() {
     <b>陳列</b>：視線高度那層比較好賣；櫃台旁適合放順手買的小東西；路過的貨架會被順手拿。打開「動線熱度」看客人都走哪裡。<br>
     <b>員工</b>：體力（連班、大夜）、速度（結帳）、親和（口碑、客人耐心）、細心（補貨），還有各自的個性。薪水低、太累、店裡口碑差會讓心情變差，心情太差就會離職（會先預警一週）。<br>
     <b>排隊</b>：一台櫃台一台收銀機，同時段有幾個店員就開幾台；上班族最沒耐心。<br>
-    <b>進貨</b>：所有店共用一個倉庫。鮮食會壞、熱食打烊就丟。<br>
+    <b>進貨</b>：所有店共用一個倉庫。鮮食會壞、熱食打烊就丟。🎐 季節商品只有當季進得到貨，擺出來會吸引客人特地來買。<br>
+    <b>任務</b>：每週 3 個週任務、每月 1 個月任務，完成拿現金或口碑、裝飾點。<br>
+    <b>圖鑑與成就</b>：記錄每種商品的累計銷量、最佳週、缺貨次數；一個分類全部賣過、達成成就都有稱號，成就另給品牌點數。<br>
+    <b>每日簽到</b>：照真實日期，每天簽到和完成小任務拿裝飾點（不給現金）。<br>
     <b>目標</b>：6 家店、現金 500 萬。</div>`);
 }
 
