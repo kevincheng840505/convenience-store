@@ -74,8 +74,21 @@ export const PRODUCTS = [
   { id: 'magazine',  name: '雜誌',       cat: 'book',   cost: 50, ref: 89,  impulse: 0.4, color: '#e05a8a' },
   { id: 'comic',     name: '漫畫週刊',   cat: 'book',   cost: 30, ref: 55,  impulse: 0.5, color: '#5a8ae0' },
   { id: 'coffee',    name: '現煮咖啡',   cat: 'coffee', cost: 12, ref: 45,  impulse: 0.7, color: '#6a3a1a' },
+  // 季節商品：永久留在清單裡（存檔的售價／倉庫要齊全），只有當季能進貨、客人才會特地來買
+  // season：哪幾個月是當季；fans：各客群特地來買的傾向（只有店裡有陳列時才會想買，不影響沒賣的店）
+  { id: 'tangyuan',  name: '湯圓',       cat: 'frozen', cost: 45, ref: 79,  impulse: 0.4, color: '#fff4f4', season: [12, 1, 2],     fans: { resident: 2, rich: 1.5, student: 1, office: 0.5 } },
+  { id: 'gingertea', name: '薑母茶',     cat: 'hot',    cost: 15, ref: 35,  impulse: 0.7, color: '#c8822a', dayEnd: true, season: [11, 12, 1, 2], fans: { worker: 2, driver: 1.5, resident: 1.5, night: 1, office: 1 } },
+  { id: 'xmascake',  name: '聖誕蛋糕',   cat: 'fresh',  cost: 180, ref: 320, impulse: 0.3, color: '#e84a5a', perish: true, season: [12], fans: { rich: 2.5, office: 1.5, resident: 1.5, student: 1 } },
+  { id: 'cocoa',     name: '熱可可',     cat: 'coffee', cost: 14, ref: 50,  impulse: 0.6, color: '#5a2e1a', season: [11, 12, 1, 2], fans: { student: 2, rich: 1.5, office: 1, night: 1 } },
+  { id: 'luckybag',  name: '福袋',       cat: 'shelf',  cost: 300, ref: 499, impulse: 0.3, color: '#d42a2a', season: [1, 2],         fans: { student: 1.5, resident: 1.5, rich: 1, office: 1 } },
+  { id: 'giftmini',  name: '交換禮物小物', cat: 'shelf', cost: 60, ref: 120, impulse: 0.8, color: '#3aa85a', impulseZone: true, season: [12], fans: { student: 2.5, office: 1.5, rich: 1 } },
+  { id: 'sparkling', name: '氣泡飲',     cat: 'cold',   cost: 16, ref: 35,  impulse: 0.9, color: '#a8f0e8', season: [5, 6, 7, 8, 9, 1], fans: { student: 2, office: 1.5, night: 1.5, rich: 1 } },
+  { id: 'latesnack', name: '宵夜組合',   cat: 'fresh',  cost: 55, ref: 99,  impulse: 0.4, color: '#e89a4a', perish: true, season: [6, 7, 8, 1],  fans: { night: 3, student: 1.5, worker: 1, driver: 1 } },
 ];
 export const PROD = Object.fromEntries(PRODUCTS.map(p => [p.id, p]));
+export const inSeason = (pid, month) => !PROD[pid].season || PROD[pid].season.includes(month);
+export const SEASON_WANT = 0.05;      // 有陳列當季商品時，每位客人特地想買的機率 × fans
+export const OFF_SEASON_BOOST = 0.15; // 過季還擺在架上的季節商品，順手買的機率打折
 
 export const CAT_NAMES = { cold: '冷藏飲料', shelf: '常溫商品', fresh: '鮮食', frozen: '冰品', hot: '熱食', book: '書報', coffee: '咖啡' };
 
@@ -90,8 +103,22 @@ export const FIXTURES = {
   rack:    { name: '書報架',     w: 1, d: 1, cost: 6000,  cats: ['book'],   slots: 3, cap: 15, tiers: ['eye', 'eye', 'low'], color: '#d8c4e8', h: 1.5 },
   coffee:  { name: '咖啡機',     w: 1, d: 1, cost: 45000, cats: ['coffee'], slots: 1, cap: 200, tiers: ['eye'], color: '#5a4a44', h: 1.3, needCounter: true },
   counter: { name: '收銀櫃台',   w: 2, d: 1, cost: 20000, cats: [], slots: 0, cap: 0, tiers: [], color: '#c08850', h: 1.0, isCounter: true },
+  // 服務設施（第 3 階段）：不放商品，帶來額外客人（見 SERVICES）。fixed＝廠商合約設備，只能移動、不能賣掉，套用建議配置也不會被拆
+  atm:     { name: 'ATM 提款機', w: 1, d: 1, cost: 15000, cats: [], slots: 0, cap: 0, tiers: [], color: '#2f6db5', h: 1.7, service: true, fixed: true },
+  parcel:  { name: '包裹櫃',     w: 2, d: 1, cost: 18000, cats: [], slots: 0, cap: 0, tiers: [], color: '#e0a030', h: 1.9, service: true, fixed: true },
+  seats:   { name: '座位區',     w: 2, d: 1, cost: 16000, cats: [], slots: 0, cap: 0, tiers: [], color: '#c8a070', h: 1.0, service: true },
+  copier:  { name: '多功能事務機', w: 1, d: 1, cost: 24000, cats: [], slots: 0, cap: 0, tiers: [], color: '#e8e8e8', h: 1.2, service: true },
 };
 export const TIER_MULT = { eye: 1.25, low: 0.8 };
+// 服務設施的效果：traffic＝全部客群多來的比例；byType＝某些客群再多來的比例（多來的人會走去用設施，順路可能順手買）
+// rep＝每週口碑。每家店每種一台；同一客群的加成合計有上限 SERVICE_RULES.cap（保守，balance harness 量過）
+export const SERVICES = {
+  atm:    { traffic: 0.01, byType: { resident: 0.02, rich: 0.02, driver: 0.02, worker: 0.01 }, desc: '領錢順便買東西：住戶、司機、高收入住戶多來一點' },
+  parcel: { traffic: 0.005, byType: { resident: 0.03, student: 0.02, office: 0.02 }, desc: '取寄包裹：住戶、學生、上班族多來一點' },
+  seats:  { traffic: 0, byType: { student: 0.03, office: 0.02, night: 0.03 }, rep: 0.05, desc: '坐下來吃：學生、夜貓族多來，口碑每週 +0.05' },
+  copier: { traffic: 0, byType: { student: 0.03, office: 0.03 }, desc: '影印、繳費、列印：學生和上班族多來一點' },
+};
+export const SERVICE_RULES = { cap: 0.06, repCap: 0.1 };
 
 // ---------- 地段 ----------
 export const DISTRICTS = {
@@ -143,6 +170,34 @@ export const SHIFTS = [
 ];
 export const MIN_WAGE = 196; // 基本時薪
 
+// ---------- 員工生涯（第 3 階段） ----------
+// 專長＝最高的能力（同分照這個順序）；年資＝有排班的週數
+export const SPECIALTIES = {
+  spd:  { name: '收銀快手', desc: '速度最高：結帳快，排隊的人少' },
+  fri:  { name: '親切招牌', desc: '親和最高：客人比較有耐心，口碑加分' },
+  care: { name: '補貨達人', desc: '細心最高：補貨快，比較少缺貨' },
+  sta:  { name: '鐵人',     desc: '體力最高：連班、大夜比較撐得住' },
+};
+export const SENIORITY = [
+  { weeks: 0, name: '新人' }, { weeks: 4, name: '正職' }, { weeks: 12, name: '資深' }, { weeks: 24, name: '老鳥' }, { weeks: 48, name: '元老' },
+];
+// 稀有度＝四項能力總和＋個性分（好個性 +1、壞個性 -1）；純粹看數值，沒有抽卡、沒有付費
+export const TRAIT_SCORE = { owl: 1, smile: 1, quick: 1, loyal: 1, late: -1, picky: -1, student: 0 };
+export const RARITY = [
+  { id: 'common', name: '普通', min: 0,  color: '#8a8a8a' },
+  { id: 'rare',   name: '優秀', min: 13, color: '#2f7fd0' },
+  { id: 'legend', name: '傳奇', min: 17, color: '#d08a1a' },
+];
+// 徵才：普通刊登＝便宜、人多、品質普通；金牌獵才＝貴、人少、品質好（q：能力加成等級）
+export const JOB_ADS = {
+  normal: { name: '普通刊登', cost: 8000,  n: 4, desc: '4 位應徵者，偶爾有不錯的人' },
+  gold:   { name: '金牌獵才', cost: 40000, n: 2, desc: '2 位應徵者，能力明顯比較好，期望薪資也高' },
+};
+// 店長：條件與加成（保守）
+export const MANAGER_RULES = { weeks: 12, level: 3, mood: 50, rep: 0.3, teamMood: 0.5, expect: 25 };
+export const RETIRE_WEEKS = 48; // 年資滿一年可以光榮退休，進名人堂
+export const HALL_MAX = 50;
+
 // ---------- 天氣與季節 ----------
 export const WEATHER = {
   sun:     { name: '晴天', icon: '☀️', traffic: 1.0 },
@@ -152,15 +207,21 @@ export const WEATHER = {
   cold:    { name: '寒流', icon: '🥶', traffic: 0.9, boost: { oden: 2.5, egg: 1.8, noodle: 1.8, coffee: 1.4, popsicle: 0.3, icecream: 0.4 } },
   typhoon: { name: '颱風', icon: '🌀', traffic: 0.55, boost: { noodle: 4, battery: 6, water: 3, umbrella: 5 } },
 };
+// 節慶：m＝遊戲內月份、w＝第幾週（數字或陣列，週次精確觸發）；同一週可以有好幾個節慶，加成相乘
+// coin：活動期間額外出的季節任務給哪種代幣（snow 雪花幣／lucky 福袋券），沒有就不出季節任務
+// 原本的「聖誕跨年」拆成冬至（12 月第 3 週）、聖誕（12 月第 4 週）、跨年（1 月第 1 週）
 export const FESTIVALS = [
-  { m: 1, w: 1, name: '元旦連假', traffic: 1.15 },
-  { m: 2, w: 1, name: '春節', traffic: 0.85, boost: { chips: 2, cookie: 2.5, beer: 2, soda: 1.6 } },
-  { m: 2, w: 2, name: '情人節', boost: { choco: 5, dessert: 2, icecream: 1.5 } },
-  { m: 4, w: 1, name: '兒童節連假', boost: { chips: 1.8, popsicle: 1.5, soda: 1.4 } },
-  { m: 6, w: 4, name: '期末考週', boost: { coffee: 1.8, energy: 2, noodle: 1.5 } },
-  { m: 9, w: 3, name: '中秋烤肉', boost: { beer: 3, soda: 2.5, tea: 2, tissue: 2, chips: 1.5 } },
-  { m: 12, w: 4, name: '聖誕跨年', traffic: 1.2, boost: { choco: 2, dessert: 2, beer: 1.6, coffee: 1.3 } },
+  { id: 'newyear',   m: 1,  w: 1, name: '跨年',       icon: '🎆', traffic: 1.15, coin: 'lucky', boost: { luckybag: 3, sparkling: 2, latesnack: 2, beer: 1.5, chips: 1.3 } },
+  { id: 'cny',       m: 2,  w: 1, name: '春節',       icon: '🧧', traffic: 0.85, coin: 'lucky', boost: { chips: 2, cookie: 2.5, beer: 2, soda: 1.6, luckybag: 3, tangyuan: 1.5 } },
+  { id: 'valentine', m: 2,  w: 2, name: '情人節',     icon: '💝', boost: { choco: 5, dessert: 2, icecream: 1.5, cocoa: 1.5 } },
+  { id: 'lantern',   m: 2,  w: 3, name: '元宵節',     icon: '🏮', coin: 'lucky', boost: { tangyuan: 3 } },
+  { id: 'kids',      m: 4,  w: 1, name: '兒童節連假', icon: '🎈', boost: { chips: 1.8, popsicle: 1.5, soda: 1.4 } },
+  { id: 'finals',    m: 6,  w: 4, name: '期末考週',   icon: '📚', boost: { coffee: 1.8, energy: 2, noodle: 1.5, latesnack: 2 } },
+  { id: 'moon',      m: 9,  w: 3, name: '中秋烤肉',   icon: '🥮', boost: { beer: 3, soda: 2.5, tea: 2, tissue: 2, chips: 1.5, sparkling: 1.5 } },
+  { id: 'dongzhi',   m: 12, w: 3, name: '冬至',       icon: '🥣', coin: 'snow', boost: { tangyuan: 3, gingertea: 2, oden: 1.2 } },
+  { id: 'xmas',      m: 12, w: 4, name: '聖誕節',     icon: '🎄', traffic: 1.15, coin: 'snow', boost: { xmascake: 3, cocoa: 2, giftmini: 3, choco: 1.6, dessert: 1.6, coffee: 1.2 } },
 ];
+export const COINS = { snow: { name: '雪花幣', icon: '❄️' }, lucky: { name: '福袋券', icon: '🧧' } };
 
 export const DIFFICULTY = {
   monkey: { name: '新手', cash: 1500000, rivalStart: 1, rivalMax: 3, rivalCash: 300000 },
@@ -170,3 +231,155 @@ export const DIFFICULTY = {
 
 export const RIVAL_NAME = '大鯨超商';
 export const OPEN_COST = 250000; // 裝潢費
+
+// ---------- 任務（第 1 階段留存） ----------
+// metric：用每週結算的哪個數字（都已換算成整週）；kind：sum＝累積到目標、peak＝最高達到目標、cap＝整段期間不能超過目標
+// base：沒有上週數據時，每家店一週的預估值；pay：主要獎勵（cash 現金／rep 全店口碑）；param：要額外指定客群或分類
+// need：要有陳列這個商品才會出這個任務
+export const QUEST_TEMPLATES = {
+  coffee:   { name: '咖啡飄香', text: '賣出 {n} 杯現煮咖啡',   metric: 'coffee', kind: 'sum',  base: 400,    pay: 'cash', need: 'coffee' },
+  revenue:  { name: '業績衝刺', text: '營業額達到 ${n}',       metric: 'rev',    kind: 'sum',  base: 250000, pay: 'cash', money: true },
+  items:    { name: '貨如輪轉', text: '總共賣出 {n} 件商品',   metric: 'items',  kind: 'sum',  base: 6500,   pay: 'cash' },
+  served:   { name: '收銀不停', text: '結帳 {n} 位客人',       metric: 'served', kind: 'sum',  base: 3300,   pay: 'cash' },
+  happy:    { name: '笑容服務', text: '讓 {n} 位客人很滿意',   metric: 'happy',  kind: 'sum',  base: 2400,   pay: 'rep' },
+  stockout: { name: '貨架不空', text: '缺貨不超過 {n} 次',     metric: 'outN',   kind: 'cap',  base: 400,    pay: 'rep' },
+  rep:      { name: '口碑相傳', text: '任一家店口碑維持在 {n} 以上', metric: 'maxRep', kind: 'peak', base: 55, pay: 'rep' },
+  crowd:    { name: '熟客經營', text: '接待 {n} 位{p}',        metric: 'byType', kind: 'sum',  base: 1200,   pay: 'cash', param: 'type' },
+  category: { name: '主打分類', text: '賣出 {n} 件{p}',        metric: 'byCat',  kind: 'sum',  base: 1500,   pay: 'cash', param: 'cat' },
+  // 只在節慶期間出（event: true，一般週任務不會抽到）；獎勵是季節代幣
+  fest:     { name: '節慶限定', text: '賣出 {n} 件{p}',        metric: 'byProd', kind: 'sum',  base: 120,    pay: 'coin', param: 'prod', event: true },
+  festcrowd:{ name: '節慶人潮', text: '節慶週結帳 {n} 位客人', metric: 'served', kind: 'sum',  base: 3000,   pay: 'coin', event: true },
+};
+export const QUEST_RULES = {
+  weekN: 3,             // 每週幾個週任務
+  weekCash: 0.015,      // 週任務現金＝預估週營收 × 這個比例
+  monthCash: 0.025,     // 月任務現金＝預估月營收 × 這個比例
+  weekRep: 1, monthRep: 3,
+  weekDecor: 5, monthDecor: 20,
+  eventCoins: { fest: 4, festcrowd: 3 }, // 季節任務給幾枚代幣
+  minCash: 1000,
+  logMax: 20,
+};
+
+// ---------- 圖鑑：分類全部賣過就拿到稱號 ----------
+export const CAT_TITLES = { cold: '冷飲達人', shelf: '雜貨百事通', fresh: '鮮食職人', frozen: '冰品控', hot: '熱食守護者', book: '書報攤主', coffee: '咖啡師' };
+
+// ---------- 成就 ----------
+// stat：比較 achStats() 算出的哪個數字；goal：達到多少；bp：品牌點數；title：拿到的稱號
+export const ACHIEVEMENTS = [
+  { id: 'branch',   name: '開枝散葉', desc: '開第一間分店',           stat: 'maxStores',    goal: 2,        bp: 10, title: '連鎖新秀' },
+  { id: 'profit',   name: '開始賺錢', desc: '有一個月獲利',           stat: 'profitMonths', goal: 1,        bp: 5,  title: '小老闆' },
+  { id: 'rep90',    name: '人氣名店', desc: '任一家店口碑達到 90',    stat: 'maxRep',       goal: 90,       bp: 10, title: '巷口名人' },
+  { id: 'noout',    name: '貨源充足', desc: '有一週完全沒缺貨',       stat: 'noOutWeeks',   goal: 1,        bp: 5,  title: '補貨達人' },
+  { id: 'rivalko',  name: '趕走大鯨', desc: '讓一家對手店關門',       stat: 'rivalsClosed', goal: 1,        bp: 15, title: '捕鯨人' },
+  { id: 'year1',    name: '週年慶',   desc: '經營滿 12 個月',         stat: 'months',       goal: 12,       bp: 20, title: '老字號' },
+  { id: 'chain3',   name: '三店鼎立', desc: '同時擁有 3 家店',        stat: 'maxStores',    goal: 3,        bp: 15, title: '區域霸主' },
+  { id: 'chain6',   name: '巷口便利王', desc: '同時擁有 6 家店',      stat: 'maxStores',    goal: 6,        bp: 30, title: '便利王' },
+  { id: 'rev10m',   name: '千萬營收', desc: '累計營收 1,000 萬',      stat: 'rev',          goal: 10000000, bp: 15, title: '千萬店長' },
+  { id: 'quest10',  name: '使命必達', desc: '完成 10 個任務',         stat: 'questsDone',   goal: 10,       bp: 10, title: '任務達人' },
+  { id: 'collect',  name: '商品百科', desc: '7 個分類的商品全部賣過', stat: 'catsDone',     goal: 7,        bp: 25, title: '圖鑑大師' },
+];
+
+// ---------- 每日簽到（真實日期，獨立存在 meta 存檔） ----------
+// event：在遊戲裡做什麼會算進度；只給裝飾點，沒有現金、沒有離線收益
+export const DAILY_TASKS = [
+  { id: 'run1',   name: '營業 1 週',         event: 'week',  goal: 1, decor: 3 },
+  { id: 'run3',   name: '營業 3 週',         event: 'week',  goal: 3, decor: 6 },
+  { id: 'buy',    name: '進一次貨',          event: 'buy',   goal: 1, decor: 3 },
+  { id: 'price',  name: '調整一次售價',      event: 'price', goal: 1, decor: 3 },
+  { id: 'staff',  name: '排班或調整員工',    event: 'staff', goal: 1, decor: 3 },
+  { id: 'quests', name: '打開任務分頁',      event: 'tab:quest', goal: 1, decor: 2 },
+  { id: 'book',   name: '翻翻圖鑑',          event: 'tab:book',  goal: 1, decor: 2 },
+];
+export const DAILY_RULES = { tasks: 3, checkIn: 5, streakBonus: 1, streakCap: 7 }; // 簽到 5 點＋連續天數 ×1（最多 +7）
+
+// ---------- 裝飾（第 2 階段）：獨立放在 st.decor[]，不佔陳列格 ----------
+// pts：用裝飾點買；coin：也可以用季節代幣兌換（{ snow: n } 或 { lucky: n }）
+// rep：每週口碑 +；traffic：人流加成。每家店最多 DECOR_RULES.max 件，加成有上限，活動結束照樣保留
+export const DECOR = {
+  plant:    { name: '門口盆栽', icon: '🪴', pts: 15, rep: 0.03, traffic: 0.005 },
+  cat:      { name: '招財貓',   icon: '🐱', pts: 40, rep: 0.05, traffic: 0.01 },
+  xmastree: { name: '聖誕樹',   icon: '🎄', pts: 40, coin: { snow: 6 }, rep: 0.05, traffic: 0.01, season: 'winter' },
+  lights:   { name: '燈串',     icon: '✨', pts: 25, coin: { snow: 4 }, rep: 0.03, traffic: 0.01, season: 'winter' },
+  snowman:  { name: '雪人',     icon: '⛄', pts: 30, coin: { snow: 5 }, rep: 0.04, traffic: 0.005, season: 'winter' },
+  couplet:  { name: '春聯',     icon: '🧧', pts: 25, coin: { lucky: 4 }, rep: 0.04, traffic: 0.005, season: 'cny' },
+  lantern:  { name: '燈籠',     icon: '🏮', pts: 35, coin: { lucky: 5 }, rep: 0.04, traffic: 0.01, season: 'cny' },
+};
+export const DECOR_RULES = { max: 4, repCap: 0.12, trafficCap: 0.03 };
+// 招牌色、制服色：只有外觀。lv＝品牌等級到了就免費解鎖；coin＝用季節代幣兌換；pts＝用裝飾點買
+export const SIGN_COLORS = {
+  green:  { name: '經典綠', main: '#3f8f4a', accent: '#f0731f', lv: 1 },
+  orange: { name: '活力橘', main: '#e0701f', accent: '#3f8f4a', lv: 2 },
+  teal:   { name: '湖水青', main: '#1f8f8a', accent: '#f2c12e', lv: 3 },
+  wine:   { name: '酒紅',   main: '#9a2f45', accent: '#f2c12e', lv: 5 },
+  navy:   { name: '午夜藍', main: '#27407a', accent: '#f0731f', lv: 7 },
+  gold:   { name: '金字招牌', main: '#b8862a', accent: '#5a2a14', lv: 9 },
+  xmas:   { name: '聖誕紅', main: '#c8283a', accent: '#2f8f4a', coin: { snow: 8 } },
+  newyear:{ name: '新春金紅', main: '#d42a2a', accent: '#f2c12e', coin: { lucky: 8 } },
+};
+export const UNIFORMS = {
+  green:  { name: '經典綠', color: '#3f8f4a', lv: 1 },
+  orange: { name: '活力橘', color: '#e0701f', lv: 2 },
+  navy:   { name: '海軍藍', color: '#27407a', lv: 4 },
+  xmas:   { name: '聖誕紅', color: '#c8283a', coin: { snow: 6 } },
+  newyear:{ name: '新春紅', color: '#d42a2a', coin: { lucky: 6 } },
+  mint:   { name: '薄荷綠', color: '#5ac8a8', pts: 30 },
+};
+
+// ---------- 等級（由累計數字推算，不另外存） ----------
+// 店面經驗＝累計營收 / 5 萬＋經營週數＋口碑超過 50 的部分 ×0.5；品牌經驗＝成就點數＋最多店數 ×10＋累計營收 / 50 萬
+export const STORE_LEVELS = [
+  { xp: 0,   title: '巷口小店' }, { xp: 40,  title: '街坊熟店' }, { xp: 120, title: '人氣好店' },
+  { xp: 260, title: '區域名店' }, { xp: 480, title: '地標旗艦' }, { xp: 800, title: '傳奇老店' },
+];
+export const BRAND_LEVELS = [
+  { xp: 0,   title: '巷口新手' },   { xp: 15,  title: '社區好鄰居' }, { xp: 40,  title: '街區連鎖' },
+  { xp: 80,  title: '城市品牌' },   { xp: 140, title: '雙城連鎖' },   { xp: 220, title: '北中南通吃' },
+  { xp: 330, title: '六都名牌' },   { xp: 480, title: '國民超商' },   { xp: 680, title: '便利帝國' }, { xp: 950, title: '全台便利王' },
+];
+// 人流加成（保守）：店面每升一級 +0.5%（最多 +2%），品牌每升一級 +0.25%（最多 +1%）。
+// 用 balance harness 量過：+1%／級會讓 steady 機器人 12 個月破產率從 67% 掉到 27%，所以壓到這個幅度
+export const LEVEL_BONUS = { store: 0.0025, storeCap: 0.01, brand: 0, brandCap: 0 };
+
+// ---------- 地段稱號（第 3 階段）：同一種地段的店數與市佔（全台已解鎖城市，我的店／（我的＋大鯨）） ----------
+// tier 1：至少 2 家、市佔 ≥ 50%；tier 2：至少 4 家、市佔 ≥ 70%（稱號前面加「全台」）。拿到就保留，給品牌點數
+export const DISTRICT_TITLES = { school: '學區王', station: '夜市王', office: '商辦王', site: '工地王', luxury: '豪宅區王', housing: '社區王', suburb: '公路王' };
+export const DISTRICT_TITLE_RULES = [null, { stores: 2, share: 0.5, bp: 5, prefix: '' }, { stores: 4, share: 0.7, bp: 10, prefix: '全台' }];
+// 對手撐不下去關門後，舊店面可以「收購接手」：含整套設備、留下部分老客人的口碑；幾週內有效
+export const BUYOUT_RULES = { weeks: 8, extra: 150000, rep: 62, max: 10 };
+
+// ---------- 集章冊（第 3 階段）：7 種客群＋7 種地段，各 3 章 ----------
+// 客群：累計接待人數（換算成整週）；地段：在這種地段經營的「店×週」數
+export const STAMP_RULES = {
+  type: [1000, 10000, 50000],
+  site: [1, 8, 24],
+  // 每個格子至少 1 章＝集滿；全部 3 章＝大師。各給一次稱號與品牌點數
+  rewards: [{ min: 1, title: '集章達人', bp: 10 }, { min: 3, title: '集章大師', bp: 25 }],
+};
+
+// ---------- 每週挑戰（第 3 階段）：照真實週次，同一週每個人拿到同一個 seed、同一塊地 ----------
+// 獨立的一局（不碰主存檔），玩 weeks 週，成績記在本地排行榜（另一個 localStorage key），只給裝飾點
+// tiers：銅／銀／金的門檻，是「這塊地每日人潮」的倍數（rev 是錢、served 是人數，rep 直接是分數）。
+// 校準：104 個週次 × 照預設配置、每週一鍵補貨不做調整 → 營收 中位數 484／p90 708／最高 854 倍；結帳 6.2／7.4／8.0 倍；口碑 69／75／79。
+// 銅＝放著不管大約一半拿得到、銀＝要稍微調整、金＝比放著不管的最好成績還高
+export const CHALLENGE_GOALS = {
+  rev:    { name: '單週營收王', text: '單週營業額越高越好', unit: '$', tiers: [480, 650, 820] },
+  served: { name: '來客破表',   text: '單週結帳人數越多越好', unit: '人', tiers: [6.2, 7.2, 8.1] },
+  rep:    { name: '口碑衝刺',   text: '最後一週店面口碑越高越好', unit: '分', tiers: [68, 75, 80] },
+};
+export const CHALLENGE_RULES = { weeks: 4, rewards: [5, 10, 20], boardMax: 10, keepWeeks: 12 };
+
+// ---------- 新手教學（第 3 階段）：阿福伯一步一步帶，可以跳過；每步給一點裝飾點 ----------
+export const TUTORIAL = [
+  { id: 'open',    title: '開店',   line: '先在地圖上點一塊地，看看阿福伯的評價，然後按「在這裡開總店」。', reward: 3 },
+  { id: 'fixture', title: '擺設備', line: '左邊工具列放收銀櫃台和貨架，不會擺就按「套用建議配置」。熱食台、咖啡機要貼著櫃台。', reward: 3 },
+  { id: 'staff',   title: '排班',   line: '到右邊「員工」錄取幾個人，早班、中班、大夜每一班都至少排一個。', reward: 3 },
+  { id: 'stock',   title: '進貨',   line: '到「進貨」按「🚚 一鍵補貨」，倉庫有貨才能上架。', reward: 3 },
+  { id: 'run',     title: '營業',   line: '準備好了！按下方「▶ 開始營業」，看客人進來買東西。', reward: 3 },
+  { id: 'report',  title: '看報表', line: '營業完打開「報表」，看看客人反應、缺貨、排隊的情形。', reward: 3 },
+  { id: 'price',   title: '調價',   line: '最後到「價格」調一個商品的售價。便宜客人多、貴一點毛利高，自己拿捏。', reward: 3 },
+];
+export const TUTORIAL_DONE_REWARD = 10;
+
+// ---------- 裝飾商店兌換（第 3 階段）：季節代幣換裝飾點（只能用來買外觀；沒有任何付費） ----------
+export const COIN_EXCHANGE = { snow: 3, lucky: 3 }; // 1 枚換幾點裝飾點

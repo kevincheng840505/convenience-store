@@ -1,7 +1,8 @@
 // 3D 畫面：城市地圖與店內（Three.js）
 import * as THREE from 'three';
 import { OrbitControls } from '../vendor/OrbitControls.js';
-import { FIXTURES, PROD, DISTRICTS, CUSTOMER_TYPES, CITY_MAP } from './data.js';
+import { FIXTURES, PROD, DISTRICTS, CUSTOMER_TYPES, DECOR } from './data.js';
+import { CITIES, HOME_CITY, GRID_W, GRID_H, WATER, OTHER, landmarksOf, areaCenters, lotIdOf } from './cities.js';
 import { DIRS, fixtureSize, accessCells } from './grid.js';
 
 const TAU = Math.PI * 2;
@@ -30,6 +31,7 @@ function clearLayer(g) { disposeTree(g); g.clear(); }
 let lowQuality = false;
 
 const BOX = shared(new THREE.BoxGeometry(1, 1, 1));
+const BULB = shared(new THREE.SphereGeometry(0.05, 6, 6));
 // 只有夠大的東西才投影子，層板、窗戶、小裝飾不進陰影貼圖
 const box = (w, h, d, m, x = 0, y = 0, z = 0) => { const o = new THREE.Mesh(BOX, m); o.scale.set(w, h, d); o.position.set(x, y, z); o.castShadow = h >= 0.3 && Math.max(w, d) >= 0.3; o.receiveShadow = true; return o; };
 
@@ -53,6 +55,25 @@ function textSprite(text, { bg = 'rgba(255,255,255,.92)', fg = '#3a2a18', size =
   const w = Math.ceil(tmp.measureText(text).width) + 24, h = size + 18;
   const t = canvasTex(w, h, (g) => { g.fillStyle = bg; g.beginPath(); g.roundRect(0, 0, w, h, 12); g.fill(); g.font = `bold ${size}px "Microsoft JhengHei","PingFang TC","Noto Sans TC",sans-serif`; g.fillStyle = fg; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(text, w / 2, h / 2 + 2); });
   const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, depthTest: false })); s.scale.set(scale * w / h * 0.32, scale * 0.32, 1); s.renderOrder = 9; return s;
+}
+
+// ---------- 店面裝飾（st.decor）：簡單的小模型，k＝縮放 ----------
+function decorModel(id, k = 1) {
+  if (!DECOR[id]) return null;
+  const g = new THREE.Group(); const M = (c, e) => matCache(c, e);
+  const cone = (r, h, c, y) => { const o = new THREE.Mesh(new THREE.ConeGeometry(r, h, 10), M(c)); o.position.y = y; o.castShadow = true; return o; };
+  const ball = (r, c, x, y, z = 0, e) => { const o = new THREE.Mesh(new THREE.SphereGeometry(r, 12, 10), M(c, e)); o.position.set(x, y, z); o.castShadow = true; return o; };
+  if (id === 'xmastree') {
+    g.add(box(0.12, 0.2, 0.12, M('#6a4a2a'), 0, 0.1, 0)); g.add(cone(0.45, 0.6, '#2f7a3a', 0.45), cone(0.35, 0.5, '#3a8a44', 0.8), cone(0.22, 0.4, '#45a050', 1.08));
+    g.add(ball(0.07, '#ffd84a', 0, 1.32, 0, { emissive: '#ffd84a', emissiveIntensity: 0.8 }));
+    [['#ff4a4a', 0.2, 0.5, 0.3], ['#4ab8ff', -0.22, 0.7, 0.2], ['#ffd84a', 0.1, 0.95, 0.2]].forEach(([c, x, y, z]) => g.add(ball(0.05, c, x, y, z, { emissive: c, emissiveIntensity: 0.6 })));
+  } else if (id === 'snowman') { g.add(ball(0.28, '#fbfbff', 0, 0.28), ball(0.19, '#fbfbff', 0, 0.68)); g.add(box(0.04, 0.04, 0.14, M('#f07a1a'), 0, 0.7, 0.2)); g.add(box(0.26, 0.05, 0.26, M('#c8283a'), 0, 0.85, 0)); }
+  else if (id === 'lights') { g.add(box(0.04, 1.2, 0.04, M('#5a3a1a'), -0.4, 0.6, 0), box(0.04, 1.2, 0.04, M('#5a3a1a'), 0.4, 0.6, 0)); const cols = ['#ff4a4a', '#ffd84a', '#4aff7a', '#4ab8ff']; for (let i = 0; i < 7; i++) { const b = new THREE.Mesh(BULB, M(cols[i % 4], { emissive: cols[i % 4], emissiveIntensity: 0.9 })); b.scale.setScalar(1.4); b.position.set(-0.4 + i * 0.8 / 6, 1.15 - Math.sin(i / 6 * Math.PI) * 0.15, 0); g.add(b); } }
+  else if (id === 'couplet') { g.add(box(0.18, 0.9, 0.03, M('#d42a2a'), -0.35, 0.85, 0), box(0.18, 0.9, 0.03, M('#d42a2a'), 0.35, 0.85, 0), box(0.6, 0.16, 0.03, M('#d42a2a'), 0, 1.4, 0)); g.add(box(0.1, 0.1, 0.035, M('#f2c12e'), -0.35, 1.0, 0), box(0.1, 0.1, 0.035, M('#f2c12e'), 0.35, 1.0, 0)); }
+  else if (id === 'lantern') { g.add(box(0.03, 0.4, 0.03, M('#5a3a1a'), 0, 1.4, 0)); const l = ball(0.2, '#e0302a', 0, 1.05, 0, { emissive: '#ff5a3a', emissiveIntensity: 0.5 }); l.scale.y = 0.85; g.add(l); g.add(box(0.12, 0.06, 0.12, M('#f2c12e'), 0, 0.85, 0), box(0.04, 0.15, 0.04, M('#f2c12e'), 0, 0.75, 0)); }
+  else if (id === 'plant') { g.add(box(0.3, 0.28, 0.3, M('#b0603a'), 0, 0.14, 0)); g.add(ball(0.25, '#4f9a4a', 0, 0.5)); }
+  else if (id === 'cat') { g.add(box(0.3, 0.32, 0.22, M('#fbf6ec'), 0, 0.16, 0)); g.add(ball(0.15, '#fbf6ec', 0, 0.44)); g.add(box(0.06, 0.18, 0.05, M('#fbf6ec'), 0.17, 0.5, 0.02)); g.add(box(0.3, 0.04, 0.23, M('#d42a2a'), 0, 0.3, 0)); }
+  g.scale.setScalar(k); return g;
 }
 
 // ---------- 人物 ----------
@@ -135,7 +156,36 @@ const FIXTURE_MODELS = {
       [0.3, 0.18, 0.03, '#7fe08a', -W / 4, 1.38, -0.1, { emissive: '#3a8a3a', emissiveIntensity: 0.6 }], [0.5, 0.05, 0.35, '#efe6d6', W / 4, 1.07, 0],
     ],
   },
+  // ---- 服務設施（沒有商品格） ----
+  atm: {
+    parts: ({ W, D, H, color }) => [
+      [W, H, D, color, 0, H / 2, -0.02], [W - 0.16, 0.3, 0.03, '#9fd6f5', 0, H - 0.55, D / 2 - 0.01, { emissive: '#4a9ad0', emissiveIntensity: 0.5 }],
+      [W - 0.2, 0.06, 0.18, '#d8d8d8', 0, H - 0.95, D / 2 + 0.05], [W, 0.16, D + 0.02, '#f2c12e', 0, H - 0.08, 0],
+      [0.25, 0.04, 0.03, '#222', 0, H - 1.15, D / 2 + 0.01],
+    ],
+  },
+  parcel: {
+    parts: ({ W, D, H, color }) => [
+      [W, H, D, color, 0, H / 2, -0.02],
+      ...[0, 1, 2, 3].flatMap(r => [-1, 0, 1].map(c => [W / 3 - 0.08, 0.36, 0.02, '#f6dca0', c * W / 3, 0.3 + r * 0.42, D / 2 - 0.01])),
+      [0.3, 0.22, 0.03, '#333', W / 3, 1.25, D / 2 + 0.01, { emissive: '#3a8a3a', emissiveIntensity: 0.4 }],
+    ],
+  },
+  seats: {
+    parts: ({ W, D, color }) => [
+      [W, 0.06, D * 0.45, WOOD, 0, 0.95, -D / 4], [0.06, 0.95, 0.06, '#5a4a3a', -W / 2 + 0.1, 0.47, -D / 4], [0.06, 0.95, 0.06, '#5a4a3a', W / 2 - 0.1, 0.47, -D / 4],
+      ...[-W / 3, 0, W / 3].flatMap(x => [[0.3, 0.05, 0.3, color, x, 0.62, D / 6], [0.05, 0.6, 0.05, '#777', x, 0.3, D / 6]]),
+    ],
+  },
+  copier: {
+    parts: ({ W, D, H, color }) => [
+      [W, H - 0.25, D, color, 0, (H - 0.25) / 2, 0], [W - 0.05, 0.22, D - 0.1, '#cfcfcf', 0, H - 0.12, -0.03],
+      [0.3, 0.15, 0.03, '#2a2a2a', W / 4, H - 0.05, D / 2 - 0.08, { emissive: '#3a6a9a', emissiveIntensity: 0.5 }], [W - 0.2, 0.04, 0.25, '#ffffff', 0, 0.6, D / 2 + 0.05],
+    ],
+  },
 };
+// 城市影響力圖層的顏色
+const INF_COLORS = { mine: '#4fc05a', rival: '#3a7ad8', both: '#e8a33a' };
 function fixtureModel(type) {
   const F = FIXTURES[type], def = FIXTURE_MODELS[type]; const g = new THREE.Group();
   const size = { W: F.w - 0.08, D: F.d - 0.12, H: F.h, color: F.color };
@@ -263,18 +313,45 @@ export class World {
   }
 
   // ===== 城市 =====
+  // 外觀設定（由 main.js 給）：sign＝招牌主色／副色、uniform＝制服色、winter＝現實 12 月的冬季氛圍（只是外觀）
+  setLook(look) { this.look = { ...this.look, ...look }; }
+  // 城市影響力圖層：{ lotId: 'mine'|'rival'|'both'|null } 或 null（關掉）；下次 showCity 生效
+  setInfluence(cells) { this.influence = cells || null; }
+  _sign() { return this.look?.sign || { main: '#3f8f4a', accent: '#f0731f' }; }
   showCity(s, selId) {
-    // 只是換選取的地塊時，鏡頭留在原地，不要每點一下就跳回去
-    const keepCam = this.mode === 'city' ? { t: this.controls.target.clone(), p: this.camera.position.clone() } : null;
-    this.clear(); this.mode = 'city'; this.state = s;
-    this.scene.background = new THREE.Color('#bfe3f2'); this.scene.fog = new THREE.Fog('#bfe3f2', 40, 90);
-    const SP = 3.2; const H = CITY_MAP.length, W = CITY_MAP[0].length;
+    const cid = s.cities?.current || HOME_CITY; const C = CITIES[cid];
+    // 只是換選取的地塊時，鏡頭留在原地，不要每點一下就跳回去（換城市就重新取景）
+    const keepCam = this.mode === 'city' && this.cityId === cid ? { t: this.controls.target.clone(), p: this.camera.position.clone() } : null;
+    this.clear(); this.mode = 'city'; this.state = s; this.cityId = cid;
+    const winter = !!this.look?.winter;
+    const sky = winter ? '#cfe0ee' : '#bfe3f2';
+    this.scene.background = new THREE.Color(sky); this.scene.fog = new THREE.Fog(sky, 40, 90);
+    const SP = 3.2; const H = GRID_H, W = GRID_W;
     const cx = (W - 1) * SP / 2, cz = (H - 1) * SP / 2;
     this.root.add(box(W * SP + 6, 0.1, H * SP + 6, matCache('#6a6e72'), cx, -0.05, cz));
     // 斑馬線點綴
     for (let x = 0; x < W - 1; x++) for (let z = 0; z < H; z++) this.root.add(box(0.08, 0.02, 0.9, matCache('#e8e2c8'), x * SP + SP / 2, 0.01, z * SP));
+    // 海（~）與別的城市（#，例如新北中間的台北市）
+    const waterM = matCache('#4a9ad0', { roughness: 0.25 });
+    let other = null;
+    C.grid.forEach((row, y) => [...row].forEach((ch, x) => {
+      if (ch === WATER) { const w = box(SP, 0.06, SP, waterM, x * SP, 0.0, y * SP); w.castShadow = false; this.root.add(w); }
+      else if (ch === OTHER) { this.root.add(box(2.9, 0.12, 2.9, matCache('#9a9a9a'), x * SP, 0.06, y * SP)); (other ||= []).push([x, y]); }
+    }));
+    // 地圖外側的海岸：海那一側（看格子最外圈有沒有 ~）整排鋪海
+    const edgeSea = { w: C.grid.some(r => r[0] === WATER), n: [...C.grid[0]].some(c => c === WATER) };
+    if (edgeSea.w) { const w = box(3, 0.06, H * SP + 6, waterM, -SP / 2 - 1.5, 0.0, cz); w.castShadow = false; this.root.add(w); }
+    if (edgeSea.n) { const w = box(W * SP + 6, 0.06, 3, waterM, cx, 0.0, -SP / 2 - 1.5); w.castShadow = false; this.root.add(w); }
+    (C.rivers || []).forEach(r => { if (r.side === 'west') { const w = box(1.2, 0.05, H * SP + 6, waterM, -SP / 2 - 0.9, 0.0, cz); w.castShadow = false; this.root.add(w); } });
+    if (other) {
+      const ox = other.reduce((a, p) => a + p[0], 0) / other.length, oy = other.reduce((a, p) => a + p[1], 0) / other.length;
+      const lab = textSprite('台北市（另一個城市）', { bg: 'rgba(80,80,80,.85)', fg: '#fff', size: 32, scale: 2.6 }); lab.position.set(ox * SP, 1.2, oy * SP); this.root.add(lab);
+    }
+    // 方位：北在上
+    const north = textSprite('▲ 北', { bg: 'rgba(40,60,90,.85)', fg: '#fff', size: 32, scale: 2.4 }); north.position.set(cx, 0.8, -SP * 0.95); this.root.add(north);
     this.lotMeshes = [];
-    s.lots.forEach(l => {
+    const sc = this._sign();
+    s.lots.filter(l => (l.city || HOME_CITY) === cid).forEach(l => {
       const D = DISTRICTS[l.district]; const x = l.x * SP, z = l.y * SP;
       const g = new THREE.Group(); g.position.set(x, 0, z);
       const tile = box(2.7, 0.14, 2.7, matCache(D.color), 0, 0.07, 0); tile.userData.lotId = l.id; g.add(tile); this.lotMeshes.push(tile);
@@ -284,21 +361,68 @@ export class World {
       if (mine || riv) {
         const shop = new THREE.Group(); shop.position.set(0, 0.14, 0.75);
         shop.add(box(1.5, 0.75, 0.9, matCache('#fffaf0'), 0, 0.375, 0));
-        shop.add(box(1.55, 0.22, 0.95, matCache(mine ? '#3f8f4a' : '#2f6db5'), 0, 0.8, 0));
-        shop.add(box(1.55, 0.06, 0.96, matCache(mine ? '#f0731f' : '#9fd0ff'), 0, 0.66, 0));
+        shop.add(box(1.55, 0.22, 0.95, matCache(mine ? sc.main : '#2f6db5'), 0, 0.8, 0));
+        shop.add(box(1.55, 0.06, 0.96, matCache(mine ? sc.accent : '#9fd0ff'), 0, 0.66, 0));
         shop.add(box(1.2, 0.4, 0.02, matCache('#bfe8ff', { emissive: '#bfe8ff', emissiveIntensity: 0.3 }), 0, 0.3, 0.46));
-        const lab = textSprite(mine ? `${s.brand}` : '大鯨超商', { bg: mine ? '#3f8f4a' : '#2f6db5', fg: '#fff', size: 30, scale: 1.1 }); lab.position.set(0, 1.35, 0); shop.add(lab);
+        if (mine && winter) this._bulbs(shop, 1.5, 0.93, 0.49);
+        if (mine) this._miniDecor(shop, mine.decor);
+        const lab = textSprite(mine ? `${s.brand}` : '大鯨超商', { bg: mine ? sc.main : '#2f6db5', fg: '#fff', size: 30, scale: 1.1 }); lab.position.set(0, 1.35, 0); shop.add(lab);
         g.add(shop);
       } else {
         const post = box(0.06, 0.7, 0.06, matCache('#8a6a4a'), 0.8, 0.45, 0.9); g.add(post);
         const sign = box(0.55, 0.3, 0.04, matCache('#fff3c0'), 0.8, 0.85, 0.9); g.add(sign);
       }
+      const inf = this.influence?.[l.id];
+      // 影響力：地塊四邊鋪一圈有顏色的邊框（浮在地塊上面，從斜上方的鏡頭也看得到）
+      if (inf) {
+        const M = matCache(INF_COLORS[inf], { emissive: INF_COLORS[inf], emissiveIntensity: 0.35 });
+        [[0, -1.3, 2.8, 0.2], [0, 1.3, 2.8, 0.2], [-1.3, 0, 0.2, 2.8], [1.3, 0, 0.2, 2.8]].forEach(([x, z, w, d]) => { const b = box(w, 0.05, d, M, x, 0.17, z); b.castShadow = false; g.add(b); });
+      }
       if (l.id === selId) { const ring = new THREE.Mesh(new THREE.RingGeometry(1.55, 1.75, 40), SELECT_MAT); ring.rotation.x = -Math.PI / 2; ring.position.y = 0.2; g.add(ring); this.selRing = ring; }
       this.root.add(g);
+    });
+    // 地標：角落的小模型＋名牌
+    landmarksOf(cid).forEach(L => {
+      const g = new THREE.Group(); g.position.set(L.x * SP - 1.05, 0.14, L.y * SP - 1.05);
+      this._landmark(g, L.kind);
+      const lab = textSprite('📍' + L.name, { bg: 'rgba(255,248,225,.95)', fg: '#7a3d0a', size: 30, scale: 2.0 }); lab.position.set(0.6, 2.6, 0.6); g.add(lab);
+      this.root.add(g);
+    });
+    // 行政區名：浮在該區格子中心的上方
+    areaCenters(cid).forEach(a => {
+      const lab = textSprite(a.name + '區', { bg: 'rgba(58,42,24,.7)', fg: '#fff', size: 32, scale: 2.6 }); lab.position.set(a.x * SP, 4.2, a.y * SP + 0.4); this.root.add(lab);
     });
     this._setSun(cx, cz, 18);
     if (keepCam) { this.controls.target.copy(keepCam.t); this.camera.position.copy(keepCam.p); this.controls.update(); }
     else this._setCam(new THREE.Vector3(cx, 0, cz), new THREE.Vector3(cx + 4, 20, cz + 19), 8, 45);
+  }
+  // 一排彩色小燈泡（冬季氛圍、燈串裝飾）
+  _bulbs(g, w, y, z) {
+    const cols = ['#ff4a4a', '#ffd84a', '#4aff7a', '#4ab8ff'];
+    for (let i = 0; i < 6; i++) {
+      const b = new THREE.Mesh(BULB, matCache(cols[i % 4], { emissive: cols[i % 4], emissiveIntensity: 0.9 }));
+      b.position.set(-w / 2 + 0.1 + i * (w - 0.2) / 5, y, z); g.add(b);
+    }
+  }
+  // 城市地圖上店門口的小裝飾（只放前兩件，太小看不清楚）
+  _miniDecor(g, list = []) {
+    list.slice(0, 2).forEach((id, i) => {
+      const m = decorModel(id, 0.45); if (!m) return; m.position.set(i ? 0.95 : -0.95, 0, 0.35); g.add(m);
+    });
+  }
+  // 地標小模型（依種類）
+  _landmark(g, kind) {
+    const M = (c, e) => matCache(c, e);
+    if (kind === 'tower') { g.add(box(0.35, 2.0, 0.35, M('#7fa8c8', { metalness: 0.4, roughness: 0.3 }), 0, 1.0, 0)); g.add(box(0.2, 0.5, 0.2, M('#9fc0d8'), 0, 2.25, 0)); }
+    else if (kind === 'station') { g.add(box(0.7, 0.45, 0.45, M('#e8d8b8'), 0, 0.22, 0)); g.add(box(0.8, 0.08, 0.55, M('#b8323a'), 0, 0.5, 0)); }
+    else if (kind === 'market') { for (let i = 0; i < 3; i++) { const lan = new THREE.Mesh(BULB, M('#ff5a3a', { emissive: '#ff5a3a', emissiveIntensity: 0.8 })); lan.scale.setScalar(2); lan.position.set(-0.3 + i * 0.3, 0.75, 0); g.add(lan); } g.add(box(0.8, 0.05, 0.05, M('#5a3a1a'), 0, 0.85, 0)); g.add(box(0.05, 0.85, 0.05, M('#5a3a1a'), -0.4, 0.42, 0), box(0.05, 0.85, 0.05, M('#5a3a1a'), 0.4, 0.42, 0)); }
+    else if (kind === 'temple') { g.add(box(0.7, 0.4, 0.5, M('#c8463a'), 0, 0.2, 0)); const r = new THREE.Mesh(new THREE.ConeGeometry(0.55, 0.3, 4), M('#e0a030')); r.rotation.y = Math.PI / 4; r.position.y = 0.55; g.add(r); }
+    else if (kind === 'park' || kind === 'spring') { const t = new THREE.Mesh(new THREE.SphereGeometry(0.35, 10, 8), M(kind === 'spring' ? '#9fd6f5' : '#3f9a4a')); t.position.y = 0.4; g.add(t); }
+    else if (kind === 'airport') { g.add(box(0.9, 0.04, 0.2, M('#444'), 0, 0.03, 0)); g.add(box(0.12, 0.6, 0.12, M('#e8e8e8'), 0.3, 0.3, -0.2)); g.add(box(0.25, 0.15, 0.25, M('#9fd6f5'), 0.3, 0.67, -0.2)); }
+    else if (kind === 'campus') { g.add(box(0.7, 0.5, 0.4, M('#c06a4a'), 0, 0.25, 0)); g.add(box(0.15, 0.85, 0.15, M('#d8b88a'), 0, 0.42, 0.25)); }
+    else if (kind === 'port') { g.add(box(0.12, 1.2, 0.12, M('#e0402a'), 0, 0.6, 0)); g.add(box(0.8, 0.08, 0.08, M('#e0402a'), 0.3, 1.2, 0)); g.add(box(0.4, 0.3, 0.3, M('#2f6db5'), 0.3, 0.15, 0.2)); }
+    else if (kind === 'factory') { g.add(box(0.8, 0.4, 0.5, M('#a8a8a0'), 0, 0.2, 0)); g.add(box(0.12, 0.9, 0.12, M('#777'), 0.3, 0.45, -0.15)); }
+    else g.add(box(0.15, 0.9, 0.15, M('#f0731f'), 0, 0.45, 0));
   }
   _decorate(g, k, l) {
     const r = (a, b) => a + ((l.x * 7 + l.y * 13) % 10) / 10 * (b - a);
@@ -347,7 +471,7 @@ export class World {
     this.root.add(box(W + 6, 0.05, 4, matCache('#c9bfae'), W / 2, -0.03, D + 2));
     this.root.add(box(W + 6, 0.05, 3, matCache('#6a6e72'), W / 2, -0.05, D + 5.5));
     // 牆
-    const wallM = matCache('#fbf6ec'); const trim = matCache('#3f8f4a'); const orange = matCache('#f0731f');
+    const sc = this._sign(); const wallM = matCache('#fbf6ec'); const trim = matCache(sc.main);
     this.root.add(box(W + 0.3, 2.8, 0.15, wallM, W / 2, 1.4, -0.075));
     this.root.add(box(0.15, 2.8, D, wallM, -0.075, 1.4, D / 2), box(0.15, 2.8, D, wallM, W + 0.075, 1.4, D / 2));
     this.root.add(box(W + 0.3, 0.12, 0.17, trim, W / 2, 0.06, -0.06));
@@ -361,9 +485,14 @@ export class World {
     }
     this.root.add(box(0.1, 2.2, 0.16, matCache('#888'), st.door, 1.1, D + 0.06), box(0.1, 2.2, 0.16, matCache('#888'), st.door + 2, 1.1, D + 0.06));
     // 招牌（掛在前面上方）
-    const signTex = canvasTex(1024, 128, (g, w, h) => { g.fillStyle = '#fffaf0'; g.fillRect(0, 0, w, h); g.fillStyle = '#3f8f4a'; g.fillRect(0, 0, w, 24); g.fillStyle = '#f0731f'; g.fillRect(0, h - 22, w, 22); g.font = 'bold 66px "Microsoft JhengHei","PingFang TC","Noto Sans TC",sans-serif'; g.fillStyle = '#e8641a'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(s.brand + '　24H', w / 2, h / 2 + 2); });
+    const signTex = canvasTex(1024, 128, (g, w, h) => { g.fillStyle = '#fffaf0'; g.fillRect(0, 0, w, h); g.fillStyle = sc.main; g.fillRect(0, 0, w, 24); g.fillStyle = sc.accent; g.fillRect(0, h - 22, w, 22); g.font = 'bold 66px "Microsoft JhengHei","PingFang TC","Noto Sans TC",sans-serif'; g.fillStyle = sc.main; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(s.brand + '　24H', w / 2, h / 2 + 2); });
     const sign = new THREE.Mesh(new THREE.PlaneGeometry(Math.min(W - 0.4, 7), Math.min(W - 0.4, 7) / 8), new THREE.MeshStandardMaterial({ map: signTex }));
     sign.position.set(W / 2, 2.4, 0.02); this.root.add(sign);
+    // 門外的裝飾（獨立於貨架，不佔格子）：依序擺在門的兩側人行道上
+    const spots = [[st.door - 0.7, D + 0.7], [st.door + 2.7, D + 0.7], [st.door - 1.7, D + 0.8], [st.door + 3.7, D + 0.8]];
+    (st.decor || []).forEach((id, i) => { const m = decorModel(id, 1); if (!m || !spots[i]) return; m.position.set(Math.max(0.4, Math.min(W - 0.4, spots[i][0])), 0, spots[i][1]); this.root.add(m); });
+    // 現實 12 月：店門上方掛一排燈（只是外觀）
+    if (this.look?.winter) { const lg = new THREE.Group(); lg.position.set(W / 2, 0, D + 0.12); this._bulbs(lg, Math.min(W - 0.4, 6), 2.15, 0); this.root.add(lg); }
     // 門口地墊與入口標示
     const mat2 = box(2, 0.02, 0.8, matCache('#b8463a'), st.door + 1, 0.01, D - 0.4); mat2.castShadow = false; this.root.add(mat2);
     // 動線熱度圖層
@@ -403,7 +532,7 @@ export class World {
   showStaff(list) { // list: [{name, look, at:[x,z], face}]
     clearLayer(this.staffLayer); this.wake();
     list.forEach(p => {
-      const m = makePerson({ shirt: '#3f8f4a', apron: true, ...p.look }); m.position.set(p.at[0], 0, p.at[1]); m.rotation.y = p.face || 0;
+      const m = makePerson({ shirt: this.look?.uniform || '#3f8f4a', apron: true, ...p.look }); m.position.set(p.at[0], 0, p.at[1]); m.rotation.y = p.face || 0;
       const lab = textSprite(p.name, { size: 26, scale: 0.75 }); lab.position.set(0, 1.35, 0); m.add(lab);
       this.staffLayer.add(m);
     });
@@ -478,7 +607,7 @@ export class World {
         const hit = this.ray.intersectObjects(this.lotMeshes || [], false)[0];
         const anyHit = hit || this.ray.intersectObjects(this.root.children, true).find(h => { let o = h.object; while (o && o.parent !== this.root) o = o.parent; return o; });
         let lotId = hit?.object.userData.lotId;
-        if (!lotId && anyHit) { const SP = 3.2; const p = anyHit.point; const lx = Math.round(p.x / SP), ly = Math.round(p.z / SP); lotId = `${lx}-${ly}`; }
+        if (!lotId && anyHit) { const SP = 3.2; const p = anyHit.point; const lx = Math.round(p.x / SP), ly = Math.round(p.z / SP); lotId = lotIdOf(this.cityId || HOME_CITY, lx, ly); }
         if (lotId && this.handlers.lot) this.handlers.lot(lotId);
         return;
       }

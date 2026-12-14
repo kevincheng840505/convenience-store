@@ -93,3 +93,86 @@ test('剛開局、還沒開店的存檔也能讀回來', () => {
   G.seed(1); const s = G.newGame('空', 'doctor');
   assert.ok(parseSave(serialize(s)).ok);
 });
+
+// 用新遊戲的狀態拆掉 v5 才有的東西，當作 v4 舊存檔
+const SEASONAL = ['tangyuan', 'gingertea', 'xmascake', 'cocoa', 'luckybag', 'giftmini', 'sparkling', 'latesnack'];
+function asV4(s) {
+  const o = clone(s); o.v = 4;
+  for (const k of ['quests', 'collection', 'achievements', 'brandPoints', 'title', 'decor', 'seasonCoins', 'stamps', 'tutorial', 'challenge', 'districtTitles', 'hallOfFame', 'departed', 'totals']) delete o[k];
+  [...o.staff, ...o.candidates].forEach(p => delete p.career);
+  o.stores.forEach(st => { delete st.life; SEASONAL.forEach(id => delete st.prices[id]); });
+  SEASONAL.forEach(id => delete o.warehouse[id]);
+  // 第 2 階段（六都、裝飾、外觀、等級提示）的欄位 v4 也沒有
+  for (const k of ['cities', 'look', 'levelSeen']) delete o[k];
+  o.lots.forEach(l => { delete l.city; delete l.area; delete l.landmark; });
+  o.stores.forEach(st => delete st.decor);
+  return o;
+}
+test('v4 舊存檔升級到 v5：新欄位補齊、季節商品齊全、舊資料保留', async () => {
+  const { PRODUCTS, ACHIEVEMENTS } = await import('../src/data.js');
+  const { validate } = await import('../src/save.js');
+  assert.equal(SAVE_VERSION, 5);
+  assert.deepEqual(PRODUCTS.filter(p => p.season).map(p => p.id).sort(), SEASONAL.slice().sort());
+  const s = playing(5); // 跨過一次月底，有歷史紀錄
+  const old = asV4(s);
+  assert.equal(parseSave(serialize({ ...old, v: 5 })).ok, false, '沒升級的話 v5 驗證要擋下來');
+  const r = parseSave(serialize(old));
+  assert.ok(r.ok, r.error);
+  const n = r.state;
+  assert.equal(n.v, 5);
+  assert.doesNotThrow(() => validate(n));
+  // 舊資料原封不動
+  assert.equal(n.cash, s.cash); assert.equal(n.brand, s.brand); assert.equal(n.day, s.day);
+  assert.deepEqual(n.stores.map(x => [x.id, x.lotId, x.rep, x.fixtures]), s.stores.map(x => [x.id, x.lotId, x.rep, x.fixtures]));
+  assert.deepEqual(n.staff.map(p => [p.id, p.name, p.wage, p.mood]), s.staff.map(p => [p.id, p.name, p.wage, p.mood]));
+  assert.deepEqual(n.history, s.history);
+  // 新商品：每間店有預設售價、倉庫是 0、圖鑑有紀錄
+  for (const p of PRODUCTS) {
+    assert.ok(Number.isInteger(n.warehouse[p.id]), p.id);
+    n.stores.forEach(st => assert.ok(st.prices[p.id] > 0, p.id));
+    assert.ok(n.collection[p.id], p.id);
+  }
+  SEASONAL.forEach(id => { assert.equal(n.warehouse[id], 0); assert.equal(n.stores[0].prices[id], PRODUCTS.find(p => p.id === id).ref); });
+  // 能推算的有推算：累計營收、獲利月數、員工年資、上架紀錄
+  assert.equal(n.totals.rev, s.history.reduce((a, h) => a + h.rev, 0) + s.ledger.rev);
+  assert.equal(n.totals.weeks, s.day);
+  assert.equal(n.totals.profitMonths, s.history.filter(h => h.profit > 0).length);
+  n.staff.forEach(p => { assert.equal(p.career.weeks, p.days); assert.equal(p.career.joined, s.day - p.days); });
+  assert.ok(n.collection.coffee.first >= 0 && n.collection.coffee.sold > 0);
+  assert.equal(n.stores[0].life.rev, n.totals.rev);
+  assert.equal(n.tutorial.done, true);
+  // 已符合的成就直接補發（例如有月份獲利），品牌點數跟著加
+  const got = ACHIEVEMENTS.filter(a => n.achievements[a.id] != null);
+  assert.equal(n.brandPoints, got.reduce((a, x) => a + x.bp, 0));
+  if (n.totals.profitMonths) assert.ok(n.achievements.profit != null);
+  // 升級後可以接著玩、再存再讀
+  G.autoBuy(n); G.simulateDay(n);
+  assert.ok(parseSave(serialize(n)).ok);
+  assert.equal(n.quests.week.length, 3);
+});
+
+test('v5 留存欄位壞掉會被擋下來，預設值可以通過', () => {
+  const base = playing(2);
+  const cases = {
+    任務模板不存在: s => { s.quests.week[0].tpl = 'nope'; },
+    任務目標不是數字: s => { s.quests.week[0].target = 'x'; },
+    週任務跨週: s => { s.quests.week[0].end = s.quests.week[0].start + 2; },
+    圖鑑少商品: s => { delete s.collection.xmascake; },
+    圖鑑最佳週大於累計: s => { s.collection.water.best = s.collection.water.sold + 7; },
+    未知成就: s => { s.achievements.hack = 1; },
+    品牌點數負數: s => { s.brandPoints = -1; },
+    裝飾點小數: s => { s.decor.points = 1.5; },
+    員工沒有資歷: s => { delete s.staff[0].career; },
+    店面沒有累計: s => { delete s.stores[0].life; },
+    季節商品沒售價: s => { delete s.stores[0].prices.cocoa; },
+    季節商品沒倉庫: s => { delete s.warehouse.cocoa; },
+    地段稱號未知地段: s => { s.districtTitles.moon = 1; },
+    離職原因未知: s => { s.departed.push({ id: 'p-1', name: 'x', days: 1, why: 'alien', day: 0 }); },
+    挑戰缺編號: s => { s.challenge = {}; },
+  };
+  for (const [name, f] of Object.entries(cases)) { const s = clone(base); f(s); assert.equal(parseSave(serialize(s)).ok, false, name); }
+  const ok = clone(base);
+  ok.challenge = { id: 'speedrun' }; ok.districtTitles.school = 2; ok.hallOfFame.push({ name: '晴天便利' });
+  ok.decor.owned.push('sign-xmas'); ok.stores[0].decor.push('xmastree', 'lights'); ok.seasonCoins.snow = 3;
+  assert.ok(parseSave(serialize(ok)).ok);
+});

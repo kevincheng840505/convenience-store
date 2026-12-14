@@ -70,6 +70,7 @@ table.grid tr.off td { color: #b9a68a; }
 .bar { display: inline-block; height: 9px; width: 90px; border-radius: 5px; background: #e9d7b6; overflow: hidden; vertical-align: middle; }
 .bar > i { display: block; height: 100%; background: linear-gradient(90deg, #6cc04a, #f0b63a); }
 .bar.mood > i { background: linear-gradient(90deg, #e2604a, #f0b63a, #6cc04a); background-size: 300px 100%; }
+.bar.cap > i { background: linear-gradient(90deg, #f0b63a, #e2604a); }
 .hint { font-size: 12px; color: #8a6a44; }
 .neg { color: #c0392b; } .pos { color: #2d8a3a; }
 .row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin: 6px 0; }
@@ -175,3 +176,58 @@ body.mobile.land.sheet-open #bottom { left: 6px; }
 body.mobile.land.sheet-open #bottom .info { flex-basis: 100%; }
 body.mobile.land #bottom .clock { font-size: 14px; }
 #side:empty, #bottom:empty { display: none; }
+
+/* ===== 第 2 階段：活動 banner、台灣概覽、外觀色塊、冬季氛圍 ===== */
+#banner { top: 10px; left: 206px; right: 430px; padding: 6px 30px 6px 10px; font-size: 13px; line-height: 1.55; background: rgba(255,246,222,.96); border-color: #c4540a; }
+#banner > div + div { border-top: 1px dashed #e0c79b; margin-top: 3px; padding-top: 3px; }
+#banner .x { position: absolute; right: 4px; top: 4px; padding: 0 6px; box-shadow: none; }
+body:not(.tools-on) #banner { left: 10px; }
+@media (max-width: 900px) { #banner { right: 10px; } }
+body.mobile #banner { left: 6px; right: 6px; top: 6px; font-size: 12px; padding: 4px 26px 4px 8px; }
+body.mobile.tools-on:not(.land) #banner, body.mobile.land.sheet-open #banner { display: none; }
+.overview { display: grid; grid-template-columns: 230px 1fr; gap: 10px; align-items: start; }
+.overview .olist { max-height: 60vh; overflow: auto; }
+body.mobile .overview { grid-template-columns: 1fr; }
+body.mobile .overview svg { max-height: 34vh; }
+svg.taiwan { width: 100%; background: #bfe3f2; border-radius: 10px; border: 2px solid #7a5426; }
+svg.taiwan polygon { fill: #cfe3a8; stroke: #6a8a4a; stroke-width: 1.5; }
+svg.taiwan text { font: bold 11px "Microsoft JhengHei","PingFang TC","Noto Sans TC",sans-serif; fill: #3a2a18; paint-order: stroke; stroke: #fff; stroke-width: 3px; }
+svg.taiwan text.n, svg.taiwan text.sea { fill: #2c4a6a; font-size: 10px; }
+svg.taiwan .odot circle { fill: #9a9a9a; stroke: #fff; stroke-width: 1.5; }
+svg.taiwan .odot.un circle { fill: #3f8f4a; }
+svg.taiwan .odot.cur circle { fill: #f0731f; }
+.card.curcity { border-color: #f0731f; background: #fff6e6; }
+.sw { display: inline-block; width: 22px; height: 16px; border-radius: 4px; border: 1px solid #7a5426; vertical-align: middle; }
+.box.season { border-color: #6fae5a; background: #f6fff0; }
+.box.levelup { border-style: solid; border-color: #f0b63a; background: #fff8dc; }
+.cityhead { border-style: solid; }
+body.winter header { background: linear-gradient(#3a7a8f, #2c5e6e); border-bottom-color: #d42a2a; }
+body.winter header .logo::after { content: ' ❄'; font-size: 14px; }
+
+/* ---------- 第 3 階段 ---------- */
+#tools h4 { margin: 8px 0 2px; font-size: 12px; }
+#tools .fx.svc { background: #eef6ff; }
+.subtabs { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0; }
+.subtabs button.on { background: #c4540a; color: #fff; border-color: #7a3d0a; }
+/* 員工卡：稀有度外框 */
+.rar { display: inline-block; font-size: 11px; font-weight: bold; color: #fff; border-radius: 4px; padding: 0 5px; background: #8a8a8a; }
+.rar.r-rare { background: #2f7fd0; } .rar.r-legend { background: linear-gradient(90deg, #d08a1a, #f2c12e); color: #3a2000; }
+.card.staff.r-rare { border-color: #7fb0e8; box-shadow: inset 0 0 0 1px #cfe2f8; }
+.card.staff.r-legend { border-color: #e0a830; background: linear-gradient(#fffaf0, #fff3d0); box-shadow: 0 0 0 2px rgba(240,182,58,.35); }
+.tag.mgr { background: #3f8f4a; color: #fff; border-color: #2f6f3a; }
+button.gold { background: #f2c12e; }
+/* 集章冊 */
+.stampbook { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 6px; }
+.stamp { border: 2px dashed #d4b27c; border-radius: 9px; padding: 4px; text-align: center; background: #fffdf6; font-size: 12px; }
+.stamp.got { border-style: solid; border-color: #c8283a; background: #fff4f0; }
+.stamp .sname { font-weight: bold; } .stamp .smarks { letter-spacing: 1px; }
+/* 存檔槽、收購、商店 */
+.card.slotcard { text-align: left; } .card.curslot { border-color: #f0731f; background: #fff6e6; }
+.box.buyout { border-color: #3f8f4a; background: #f2fbf0; }
+.box.soon { border-color: #aaa; color: #666; background: #f6f6f6; }
+.stat.chal { background: #fff0c8; border-radius: 6px; padding: 2px 6px; }
+/* 教學：阿福伯 */
+#guide { left: 206px; bottom: calc(var(--bh, 70px) + 20px); width: 300px; padding: 8px 10px; font-size: 13px; line-height: 1.5; border-color: #3f8f4a; background: rgba(244,255,240,.97); z-index: 5; }
+#guide .who { font-weight: bold; color: #2f6f3a; }
+body.mobile #guide { left: 6px; right: 6px; width: auto; font-size: 12px; }
+body.mobile.sheet-open #guide { display: none; }
