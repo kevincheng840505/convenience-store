@@ -1,6 +1,7 @@
 // 存檔：序列化、驗證、版本升級、損毀備份（不碰 DOM，storage 由外面傳進來，可以直接用 node 測試）
-import { PROD, PRODUCTS, FIXTURES, DISTRICTS, TRAITS, WEATHER, DIFFICULTY, CUSTOMER_TYPES, CAT_NAMES, QUEST_TEMPLATES, ACHIEVEMENTS } from './data.js';
-import { fillDefaults, checkAchievements, blankTotals, DEPART_WHY, DEPART_MAX } from './progress.js';
+import { PROD, PRODUCTS, FIXTURES, DISTRICTS, TRAITS, WEATHER, DIFFICULTY, CUSTOMER_TYPES, CAT_NAMES, QUEST_TEMPLATES, ACHIEVEMENTS, FESTIVALS, COINS, DECOR, DECOR_RULES, SIGN_COLORS, UNIFORMS, BRAND_LEVELS, STORE_LEVELS } from './data.js';
+import { fillDefaults, fillPhase2, checkAchievements, blankTotals, DEPART_WHY, DEPART_MAX } from './progress.js';
+import { CITIES, HOME_CITY, tagHomeLot } from './cities.js';
 
 const STAT_KEYS = ['cust', 'closed', 'served', 'rev', 'outN', 'outLost', 'queueN', 'queueLost', 'spoil'];
 const blankStats = () => Object.fromEntries(STAT_KEYS.map(k => [k, 0]));
@@ -24,9 +25,12 @@ const MIGRATIONS = {
     s.overdraft = false; s.rival.cool = 0; s.stats = blankStats(); s.lastStats = null;
     s.staff.forEach(p => { p.warned = false; });
   },
-  // v4 → v5：留存系統（任務、圖鑑、成就、裝飾、員工生涯……）與 8 種季節商品。
+  // v4 → v5：留存系統（任務、圖鑑、成就、裝飾、員工生涯……）、8 種季節商品、六都地圖。
   // 之後階段要用的欄位也在這裡一次補齊；能從舊資料推算的就推算，其餘給預設值
+  // 舊的單一城市整份就是台北：地塊的位置、地段、人潮、租金、名稱都不動，只補上城市與真實行政區名
   4(s) {
+    if (Array.isArray(s.lots)) s.lots.forEach(l => { if (l && typeof l === 'object') tagHomeLot(l); });
+    s.cities = { unlocked: [HOME_CITY], current: HOME_CITY };
     const T = (s.totals ??= blankTotals());
     const H = Array.isArray(s.history) ? s.history : [];
     T.rev = H.reduce((a, h) => a + (Number.isFinite(h?.rev) ? h.rev : 0), 0) + (Number.isFinite(s.ledger?.rev) ? s.ledger.rev : 0);
@@ -53,11 +57,14 @@ const MIGRATIONS = {
   },
 };
 export function migrate(s) {
+  const was = s.v;
   while (s.v < SAVE_VERSION) {
     const step = MIGRATIONS[s.v];
     if (!step) throw new Error(`不支援的存檔版本 v${s.v}`);
     const from = s.v; step(s); s.v = from + 1;
   }
+  // v5 尚未發布：第 1 階段開發時存的 v5 檔只缺第 2 階段的欄位，補上就好（版本號維持 5）
+  if (was === SAVE_VERSION) fillPhase2(s);
   return s;
 }
 
@@ -87,6 +94,8 @@ function checkStaff(p, where) {
 }
 function checkStore(st, lotIds, staffIds) {
   need(isObj(st) && ID.test(st.id) && lotIds.has(st.lotId), '店面位置');
+  need(Array.isArray(st.decor) && st.decor.length <= DECOR_RULES.max && st.decor.every(x => typeof x === 'string' && has(DECOR, x)), '店面裝飾');
+  uniq(st.decor, '店面裝飾');
   need(int(st.w, 4, 30) && int(st.d, 4, 30) && int(st.door, 0, st.w - 2), '店面尺寸');
   need(num(st.rep), '店面口碑');
   need(isObj(st.life) && num(st.life.rev) && st.life.rev >= 0 && int(st.life.weeks, 0), '店面累計');
@@ -125,7 +134,13 @@ export function validate(s) {
   need(Array.isArray(s.history) && s.history.every(h => isObj(h) && /^\d+\/\d+$/.test(h.label) && num(h.profit) && num(h.stores)), '歷史紀錄');
   need(Array.isArray(s.log) && s.log.every(x => typeof x === 'string'), '事件紀錄');
   need(Array.isArray(s.lots) && s.lots.length > 0, '城市');
-  s.lots.forEach(l => need(isObj(l) && ID.test(l.id) && int(l.x) && int(l.y) && typeof l.district === 'string' && has(DISTRICTS, l.district) && num(l.traffic) && num(l.rent) && l.rent > 0 && int(l.w, 1) && int(l.d, 1) && typeof l.name === 'string', '地塊'));
+  s.lots.forEach(l => need(isObj(l) && ID.test(l.id) && int(l.x) && int(l.y) && typeof l.district === 'string' && has(DISTRICTS, l.district) && num(l.traffic) && num(l.rent) && l.rent > 0 && int(l.w, 1) && int(l.d, 1) && typeof l.name === 'string'
+    && typeof l.city === 'string' && has(CITIES, l.city) && str(l.area) && (l.landmark === null || str(l.landmark)), '地塊'));
+  uniq(s.lots.map(l => l.id), '地塊編號');
+  const C = s.cities;
+  need(isObj(C) && Array.isArray(C.unlocked) && C.unlocked.length >= 1 && C.unlocked.every(c => typeof c === 'string' && has(CITIES, c)) && C.unlocked.includes(HOME_CITY) && C.unlocked.includes(C.current), '城市解鎖');
+  uniq(C.unlocked, '城市解鎖');
+  need(s.lots.every(l => C.unlocked.includes(l.city)) && C.unlocked.every(c => s.lots.some(l => l.city === c)), '城市地塊');
   const lotIds = new Set(s.lots.map(l => l.id));
   need(Array.isArray(s.staff) && Array.isArray(s.candidates), '員工名單');
   s.staff.forEach(p => checkStaff(p, '員工')); s.candidates.forEach(p => checkStaff(p, '應徵者'));
@@ -140,31 +155,38 @@ export function validate(s) {
 }
 // ---------- 留存欄位 ----------
 const METRIC_KEYS = ['stores', 'rev', 'items', 'served', 'cust', 'happy', 'outN', 'coffee', 'maxRep'];
+const FEST_IDS = Object.fromEntries(FESTIVALS.map(f => [f.id, f]));
 function questOk(q, scope) {
   if (!isObj(q) || !int(q.id, 0) || !has(QUEST_TEMPLATES, q.tpl) || q.scope !== scope) return false;
   const T = QUEST_TEMPLATES[q.tpl];
+  if (!!T.event !== (scope === 'event')) return false; // 季節任務模板只能出現在 event
   const paramOk = T.param === 'type' ? typeof q.param === 'string' && has(CUSTOMER_TYPES, q.param)
-    : T.param === 'cat' ? typeof q.param === 'string' && has(CAT_NAMES, q.param) : q.param === null;
-  return paramOk && num(q.target) && q.target >= 0 && num(q.prog) && q.prog >= 0 && int(q.start, 0) && int(q.end, q.start)
+    : T.param === 'cat' ? typeof q.param === 'string' && has(CAT_NAMES, q.param)
+      : T.param === 'prod' ? typeof q.param === 'string' && has(PROD, q.param) : q.param === null;
+  const eventOk = scope !== 'event' || (typeof q.fest === 'string' && has(FEST_IDS, q.fest) && typeof q.coin === 'string' && has(COINS, q.coin) && int(q.coins, 0, 99));
+  return paramOk && eventOk && num(q.target) && q.target >= 0 && num(q.prog) && q.prog >= 0 && int(q.start, 0) && int(q.end, q.start)
     && (scope === 'month' || q.end === q.start) && q.end - q.start < 4 && int(q.cash, 0) && num(q.rep) && q.rep >= 0 && int(q.decor, 0);
 }
 function checkProgress(s) {
   const Q = s.quests;
-  need(isObj(Q) && Array.isArray(Q.week) && Array.isArray(Q.month) && Array.isArray(Q.log) && int(Q.n, 0), '任務');
+  need(isObj(Q) && Array.isArray(Q.week) && Array.isArray(Q.month) && Array.isArray(Q.event) && Array.isArray(Q.log) && int(Q.n, 0), '任務');
   need(Q.week.length <= 6 && Q.week.every(q => questOk(q, 'week')) && Q.month.length <= 2 && Q.month.every(q => questOk(q, 'month')), '任務內容');
-  uniq([...Q.week, ...Q.month].map(q => q.id), '任務編號');
-  need([...Q.week, ...Q.month].every(q => q.id < Q.n), '任務編號');
+  need(Q.event.length <= 6 && Q.event.every(q => questOk(q, 'event')), '季節任務');
+  uniq([...Q.week, ...Q.month, ...Q.event].map(q => q.id), '任務編號');
+  need([...Q.week, ...Q.month, ...Q.event].every(q => q.id < Q.n), '任務編號');
   need(Q.log.length <= 50 && Q.log.every(x => isObj(x) && str(x.t, 200) && typeof x.ok === 'boolean' && int(x.day, 0)), '任務紀錄');
-  need(Q.last === null || (isObj(Q.last) && METRIC_KEYS.every(k => num(Q.last[k]) && Q.last[k] >= 0) && keysIn(Q.last.byType, CUSTOMER_TYPES) && keysIn(Q.last.byCat, CAT_NAMES)), '任務基準');
+  need(Q.last === null || (isObj(Q.last) && METRIC_KEYS.every(k => num(Q.last[k]) && Q.last[k] >= 0) && keysIn(Q.last.byType, CUSTOMER_TYPES) && keysIn(Q.last.byCat, CAT_NAMES) && (Q.last.byProd === undefined || keysIn(Q.last.byProd, PROD))), '任務基準');
   need(isObj(s.collection) && Object.keys(s.collection).every(k => has(PROD, k)), '圖鑑');
   need(PRODUCTS.every(p => { const c = s.collection[p.id]; return isObj(c) && int(c.sold, 0) && int(c.best, 0) && c.best <= c.sold && int(c.out, 0) && int(c.first, -1); }), '圖鑑紀錄');
   const ACH = Object.fromEntries(ACHIEVEMENTS.map(a => [a.id, a]));
   need(intMap(s.achievements, ACH, 0), '成就');
   need(int(s.brandPoints, 0) && (s.title === null || str(s.title, 20)), '品牌點數與稱號');
   const D = s.decor;
-  need(isObj(D) && int(D.points, 0) && Array.isArray(D.owned) && D.owned.every(x => typeof x === 'string' && ID.test(x)) && isObj(D.placed)
-    && Object.entries(D.placed).every(([k, v]) => ID.test(k) && Array.isArray(v) && v.every(x => typeof x === 'string' && ID.test(x))), '裝飾');
-  need(int(s.seasonCoins, 0), '季節代幣');
+  need(isObj(D) && int(D.points, 0) && Array.isArray(D.owned) && D.owned.length <= 100 && D.owned.every(x => typeof x === 'string' && ID.test(x)), '裝飾');
+  need(isObj(s.seasonCoins) && Object.keys(COINS).every(k => int(s.seasonCoins[k], 0)) && Object.keys(s.seasonCoins).every(k => has(COINS, k)), '季節代幣');
+  need(isObj(s.look) && (s.look.sign === 'auto' || (typeof s.look.sign === 'string' && has(SIGN_COLORS, s.look.sign))) && typeof s.look.uniform === 'string' && has(UNIFORMS, s.look.uniform), '招牌與制服');
+  const LS = s.levelSeen;
+  need(isObj(LS) && int(LS.brand, 1, BRAND_LEVELS.length) && isObj(LS.stores) && Object.entries(LS.stores).every(([k, v]) => ID.test(k) && int(v, 1, STORE_LEVELS.length)), '等級紀錄');
   need(isObj(s.stamps) && int(s.stamps.count, 0) && int(s.stamps.redeemed, 0), '集點');
   need(isObj(s.tutorial) && int(s.tutorial.step, 0) && typeof s.tutorial.done === 'boolean' && Array.isArray(s.tutorial.seen) && s.tutorial.seen.every(x => str(x)), '教學進度');
   need(s.challenge === null || (isObj(s.challenge) && str(s.challenge.id) && ID.test(s.challenge.id)), '挑戰');

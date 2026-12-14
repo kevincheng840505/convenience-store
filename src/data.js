@@ -82,8 +82,8 @@ export const PRODUCTS = [
   { id: 'cocoa',     name: '熱可可',     cat: 'coffee', cost: 14, ref: 50,  impulse: 0.6, color: '#5a2e1a', season: [11, 12, 1, 2], fans: { student: 2, rich: 1.5, office: 1, night: 1 } },
   { id: 'luckybag',  name: '福袋',       cat: 'shelf',  cost: 300, ref: 499, impulse: 0.3, color: '#d42a2a', season: [1, 2],         fans: { student: 1.5, resident: 1.5, rich: 1, office: 1 } },
   { id: 'giftmini',  name: '交換禮物小物', cat: 'shelf', cost: 60, ref: 120, impulse: 0.8, color: '#3aa85a', impulseZone: true, season: [12], fans: { student: 2.5, office: 1.5, rich: 1 } },
-  { id: 'sparkling', name: '氣泡飲',     cat: 'cold',   cost: 16, ref: 35,  impulse: 0.9, color: '#a8f0e8', season: [5, 6, 7, 8, 9], fans: { student: 2, office: 1.5, night: 1.5, rich: 1 } },
-  { id: 'latesnack', name: '宵夜組合',   cat: 'fresh',  cost: 55, ref: 99,  impulse: 0.4, color: '#e89a4a', perish: true, season: [6, 7, 8],  fans: { night: 3, student: 1.5, worker: 1, driver: 1 } },
+  { id: 'sparkling', name: '氣泡飲',     cat: 'cold',   cost: 16, ref: 35,  impulse: 0.9, color: '#a8f0e8', season: [5, 6, 7, 8, 9, 1], fans: { student: 2, office: 1.5, night: 1.5, rich: 1 } },
+  { id: 'latesnack', name: '宵夜組合',   cat: 'fresh',  cost: 55, ref: 99,  impulse: 0.4, color: '#e89a4a', perish: true, season: [6, 7, 8, 1],  fans: { night: 3, student: 1.5, worker: 1, driver: 1 } },
 ];
 export const PROD = Object.fromEntries(PRODUCTS.map(p => [p.id, p]));
 export const inSeason = (pid, month) => !PROD[pid].season || PROD[pid].season.includes(month);
@@ -165,17 +165,21 @@ export const WEATHER = {
   cold:    { name: '寒流', icon: '🥶', traffic: 0.9, boost: { oden: 2.5, egg: 1.8, noodle: 1.8, coffee: 1.4, popsicle: 0.3, icecream: 0.4 } },
   typhoon: { name: '颱風', icon: '🌀', traffic: 0.55, boost: { noodle: 4, battery: 6, water: 3, umbrella: 5 } },
 };
+// 節慶：m＝遊戲內月份、w＝第幾週（數字或陣列，週次精確觸發）；同一週可以有好幾個節慶，加成相乘
+// coin：活動期間額外出的季節任務給哪種代幣（snow 雪花幣／lucky 福袋券），沒有就不出季節任務
+// 原本的「聖誕跨年」拆成冬至（12 月第 3 週）、聖誕（12 月第 4 週）、跨年（1 月第 1 週）
 export const FESTIVALS = [
-  { m: 1, w: 1, name: '元旦連假', traffic: 1.15, boost: { luckybag: 2 } },
-  { m: 2, w: 1, name: '春節', traffic: 0.85, boost: { chips: 2, cookie: 2.5, beer: 2, soda: 1.6, luckybag: 3, tangyuan: 1.5 } },
-  { m: 2, w: 2, name: '情人節', boost: { choco: 5, dessert: 2, icecream: 1.5, cocoa: 1.5 } },
-  { m: 2, w: 3, name: '元宵節', boost: { tangyuan: 3 } },
-  { m: 4, w: 1, name: '兒童節連假', boost: { chips: 1.8, popsicle: 1.5, soda: 1.4 } },
-  { m: 6, w: 4, name: '期末考週', boost: { coffee: 1.8, energy: 2, noodle: 1.5, latesnack: 2 } },
-  { m: 9, w: 3, name: '中秋烤肉', boost: { beer: 3, soda: 2.5, tea: 2, tissue: 2, chips: 1.5, sparkling: 1.5 } },
-  { m: 12, w: 3, name: '冬至', boost: { tangyuan: 3, gingertea: 1.5 } },
-  { m: 12, w: 4, name: '聖誕跨年', traffic: 1.2, boost: { choco: 2, dessert: 2, beer: 1.6, coffee: 1.3, xmascake: 3, giftmini: 3, cocoa: 1.5 } },
+  { id: 'newyear',   m: 1,  w: 1, name: '跨年',       icon: '🎆', traffic: 1.15, coin: 'lucky', boost: { luckybag: 3, sparkling: 2, latesnack: 2, beer: 1.5, chips: 1.3 } },
+  { id: 'cny',       m: 2,  w: 1, name: '春節',       icon: '🧧', traffic: 0.85, coin: 'lucky', boost: { chips: 2, cookie: 2.5, beer: 2, soda: 1.6, luckybag: 3, tangyuan: 1.5 } },
+  { id: 'valentine', m: 2,  w: 2, name: '情人節',     icon: '💝', boost: { choco: 5, dessert: 2, icecream: 1.5, cocoa: 1.5 } },
+  { id: 'lantern',   m: 2,  w: 3, name: '元宵節',     icon: '🏮', coin: 'lucky', boost: { tangyuan: 3 } },
+  { id: 'kids',      m: 4,  w: 1, name: '兒童節連假', icon: '🎈', boost: { chips: 1.8, popsicle: 1.5, soda: 1.4 } },
+  { id: 'finals',    m: 6,  w: 4, name: '期末考週',   icon: '📚', boost: { coffee: 1.8, energy: 2, noodle: 1.5, latesnack: 2 } },
+  { id: 'moon',      m: 9,  w: 3, name: '中秋烤肉',   icon: '🥮', boost: { beer: 3, soda: 2.5, tea: 2, tissue: 2, chips: 1.5, sparkling: 1.5 } },
+  { id: 'dongzhi',   m: 12, w: 3, name: '冬至',       icon: '🥣', coin: 'snow', boost: { tangyuan: 3, gingertea: 2, oden: 1.2 } },
+  { id: 'xmas',      m: 12, w: 4, name: '聖誕節',     icon: '🎄', traffic: 1.15, coin: 'snow', boost: { xmascake: 3, cocoa: 2, giftmini: 3, choco: 1.6, dessert: 1.6, coffee: 1.2 } },
 ];
+export const COINS = { snow: { name: '雪花幣', icon: '❄️' }, lucky: { name: '福袋券', icon: '🧧' } };
 
 export const DIFFICULTY = {
   monkey: { name: '新手', cash: 1500000, rivalStart: 1, rivalMax: 3, rivalCash: 300000 },
@@ -197,9 +201,12 @@ export const QUEST_TEMPLATES = {
   served:   { name: '收銀不停', text: '結帳 {n} 位客人',       metric: 'served', kind: 'sum',  base: 3300,   pay: 'cash' },
   happy:    { name: '笑容服務', text: '讓 {n} 位客人很滿意',   metric: 'happy',  kind: 'sum',  base: 2400,   pay: 'rep' },
   stockout: { name: '貨架不空', text: '缺貨不超過 {n} 次',     metric: 'outN',   kind: 'cap',  base: 400,    pay: 'rep' },
-  rep:      { name: '口碑相傳', text: '任一家店口碑達到 {n}',  metric: 'maxRep', kind: 'peak', base: 55,     pay: 'rep' },
+  rep:      { name: '口碑相傳', text: '任一家店口碑維持在 {n} 以上', metric: 'maxRep', kind: 'peak', base: 55, pay: 'rep' },
   crowd:    { name: '熟客經營', text: '接待 {n} 位{p}',        metric: 'byType', kind: 'sum',  base: 1200,   pay: 'cash', param: 'type' },
   category: { name: '主打分類', text: '賣出 {n} 件{p}',        metric: 'byCat',  kind: 'sum',  base: 1500,   pay: 'cash', param: 'cat' },
+  // 只在節慶期間出（event: true，一般週任務不會抽到）；獎勵是季節代幣
+  fest:     { name: '節慶限定', text: '賣出 {n} 件{p}',        metric: 'byProd', kind: 'sum',  base: 120,    pay: 'coin', param: 'prod', event: true },
+  festcrowd:{ name: '節慶人潮', text: '節慶週結帳 {n} 位客人', metric: 'served', kind: 'sum',  base: 3000,   pay: 'coin', event: true },
 };
 export const QUEST_RULES = {
   weekN: 3,             // 每週幾個週任務
@@ -207,6 +214,7 @@ export const QUEST_RULES = {
   monthCash: 0.025,     // 月任務現金＝預估月營收 × 這個比例
   weekRep: 1, monthRep: 3,
   weekDecor: 5, monthDecor: 20,
+  eventCoins: { fest: 4, festcrowd: 3 }, // 季節任務給幾枚代幣
   minCash: 1000,
   logMax: 20,
 };
@@ -242,3 +250,51 @@ export const DAILY_TASKS = [
   { id: 'book',   name: '翻翻圖鑑',          event: 'tab:book',  goal: 1, decor: 2 },
 ];
 export const DAILY_RULES = { tasks: 3, checkIn: 5, streakBonus: 1, streakCap: 7 }; // 簽到 5 點＋連續天數 ×1（最多 +7）
+
+// ---------- 裝飾（第 2 階段）：獨立放在 st.decor[]，不佔陳列格 ----------
+// pts：用裝飾點買；coin：也可以用季節代幣兌換（{ snow: n } 或 { lucky: n }）
+// rep：每週口碑 +；traffic：人流加成。每家店最多 DECOR_RULES.max 件，加成有上限，活動結束照樣保留
+export const DECOR = {
+  plant:    { name: '門口盆栽', icon: '🪴', pts: 15, rep: 0.03, traffic: 0.005 },
+  cat:      { name: '招財貓',   icon: '🐱', pts: 40, rep: 0.05, traffic: 0.01 },
+  xmastree: { name: '聖誕樹',   icon: '🎄', pts: 40, coin: { snow: 6 }, rep: 0.05, traffic: 0.01, season: 'winter' },
+  lights:   { name: '燈串',     icon: '✨', pts: 25, coin: { snow: 4 }, rep: 0.03, traffic: 0.01, season: 'winter' },
+  snowman:  { name: '雪人',     icon: '⛄', pts: 30, coin: { snow: 5 }, rep: 0.04, traffic: 0.005, season: 'winter' },
+  couplet:  { name: '春聯',     icon: '🧧', pts: 25, coin: { lucky: 4 }, rep: 0.04, traffic: 0.005, season: 'cny' },
+  lantern:  { name: '燈籠',     icon: '🏮', pts: 35, coin: { lucky: 5 }, rep: 0.04, traffic: 0.01, season: 'cny' },
+};
+export const DECOR_RULES = { max: 4, repCap: 0.12, trafficCap: 0.03 };
+// 招牌色、制服色：只有外觀。lv＝品牌等級到了就免費解鎖；coin＝用季節代幣兌換；pts＝用裝飾點買
+export const SIGN_COLORS = {
+  green:  { name: '經典綠', main: '#3f8f4a', accent: '#f0731f', lv: 1 },
+  orange: { name: '活力橘', main: '#e0701f', accent: '#3f8f4a', lv: 2 },
+  teal:   { name: '湖水青', main: '#1f8f8a', accent: '#f2c12e', lv: 3 },
+  wine:   { name: '酒紅',   main: '#9a2f45', accent: '#f2c12e', lv: 5 },
+  navy:   { name: '午夜藍', main: '#27407a', accent: '#f0731f', lv: 7 },
+  gold:   { name: '金字招牌', main: '#b8862a', accent: '#5a2a14', lv: 9 },
+  xmas:   { name: '聖誕紅', main: '#c8283a', accent: '#2f8f4a', coin: { snow: 8 } },
+  newyear:{ name: '新春金紅', main: '#d42a2a', accent: '#f2c12e', coin: { lucky: 8 } },
+};
+export const UNIFORMS = {
+  green:  { name: '經典綠', color: '#3f8f4a', lv: 1 },
+  orange: { name: '活力橘', color: '#e0701f', lv: 2 },
+  navy:   { name: '海軍藍', color: '#27407a', lv: 4 },
+  xmas:   { name: '聖誕紅', color: '#c8283a', coin: { snow: 6 } },
+  newyear:{ name: '新春紅', color: '#d42a2a', coin: { lucky: 6 } },
+  mint:   { name: '薄荷綠', color: '#5ac8a8', pts: 30 },
+};
+
+// ---------- 等級（由累計數字推算，不另外存） ----------
+// 店面經驗＝累計營收 / 5 萬＋經營週數＋口碑超過 50 的部分 ×0.5；品牌經驗＝成就點數＋最多店數 ×10＋累計營收 / 50 萬
+export const STORE_LEVELS = [
+  { xp: 0,   title: '巷口小店' }, { xp: 40,  title: '街坊熟店' }, { xp: 120, title: '人氣好店' },
+  { xp: 260, title: '區域名店' }, { xp: 480, title: '地標旗艦' }, { xp: 800, title: '傳奇老店' },
+];
+export const BRAND_LEVELS = [
+  { xp: 0,   title: '巷口新手' },   { xp: 15,  title: '社區好鄰居' }, { xp: 40,  title: '街區連鎖' },
+  { xp: 80,  title: '城市品牌' },   { xp: 140, title: '雙城連鎖' },   { xp: 220, title: '北中南通吃' },
+  { xp: 330, title: '六都名牌' },   { xp: 480, title: '國民超商' },   { xp: 680, title: '便利帝國' }, { xp: 950, title: '全台便利王' },
+];
+// 人流加成（保守）：店面每升一級 +0.5%（最多 +2%），品牌每升一級 +0.25%（最多 +1%）。
+// 用 balance harness 量過：+1%／級會讓 steady 機器人 12 個月破產率從 67% 掉到 27%，所以壓到這個幅度
+export const LEVEL_BONUS = { store: 0.0025, storeCap: 0.01, brand: 0, brandCap: 0 };

@@ -17,7 +17,8 @@ export function prevDay(key) {
   return `${t.getUTCFullYear()}-${String(t.getUTCMonth() + 1).padStart(2, '0')}-${String(t.getUTCDate()).padStart(2, '0')}`;
 }
 
-export const blankMeta = () => ({ v: META_VERSION, last: null, streak: 0, best: 0, total: 0, decor: 0, day: null, tasks: [] });
+// season：看過哪一季的「真實日期氛圍」說明（例如 winter-2026）。只跟真實日期有關，跟遊戲內月份、經濟加成完全無關，所以放在 meta 不進主存檔
+export const blankMeta = () => ({ v: META_VERSION, last: null, streak: 0, best: 0, total: 0, decor: 0, day: null, tasks: [], season: null });
 
 // 今天的任務：用日期當種子，同一天每個人、每次開都一樣；同一個 event 不會出兩個
 export function dailyTasks(day) {
@@ -72,7 +73,13 @@ export function validMeta(m) {
   return !!m && typeof m === 'object' && m.v === META_VERSION && (m.last === null || (typeof m.last === 'string' && DAY.test(m.last)))
     && int(m.streak) && int(m.best) && int(m.total) && int(m.decor) && (m.day === null || (typeof m.day === 'string' && DAY.test(m.day)))
     && Array.isArray(m.tasks) && m.tasks.length <= DAILY_TASKS.length
-    && m.tasks.every(t => t && Object.hasOwn(TASK, t.id) && int(t.n) && typeof t.claimed === 'boolean');
+    && m.tasks.every(t => t && Object.hasOwn(TASK, t.id) && int(t.n) && typeof t.claimed === 'boolean')
+    && (m.season == null || (typeof m.season === 'string' && m.season.length <= 20)); // 舊的 meta 沒有 season，照樣有效
+}
+// 這一季的真實日期氛圍說明還沒看過嗎？看過就記下來（回傳要不要顯示）
+export function seasonNotice(meta, key) {
+  if (!key || meta.season === key) return false;
+  meta.season = key; return true;
 }
 // 壞掉或沒有就從頭開始（meta 只是獎勵紀錄，不影響主存檔）
 export function loadMeta(storage) {

@@ -1,11 +1,15 @@
 // 遊戲邏輯（不碰 DOM、不碰 3D），可以直接用 node 測試
 import {
-  CUSTOMER_TYPES, PRODUCTS, PROD, FIXTURES, TIER_MULT, DISTRICTS, CITY_MAP, CITY_KEY, STREETS,
-  SURNAMES, GIVEN, TRAITS, SHIFTS, MIN_WAGE, WEATHER, FESTIVALS, DIFFICULTY, RIVAL_NAME, OPEN_COST,
+  CUSTOMER_TYPES, PRODUCTS, PROD, FIXTURES, TIER_MULT, DISTRICTS,
+  SURNAMES, GIVEN, TRAITS, SHIFTS, MIN_WAGE, WEATHER, DIFFICULTY, RIVAL_NAME, OPEN_COST,
   inSeason, SEASON_WANT, OFF_SEASON_BOOST,
 } from './data.js';
 import { SAVE_VERSION } from './save.js';
 import * as P from './progress.js';
+import { CITIES, HOME_CITY, makeCityLots, unlockCheck } from './cities.js';
+import { brandLevel, levelTrafficBonus, levelUps } from './levels.js';
+import { activeFestivals, festivalBoost } from './festival.js';
+import { decorBonus } from './shop.js';
 import { key, accessCells, entryCells, canPlace, navOf, pathFrom, checkLayout } from './grid.js';
 
 // 格子邏輯搬到 grid.js，這裡照樣匯出，外面用 G.xxx 的地方不用改
@@ -15,6 +19,10 @@ export {
   ensureQuests, questText, questTitle, questRatio, rewardText, catProgress, catTitles, achStats, allTitles, storeLevel, brandLevel, dayLabel, DEPART_WHY,
 } from './progress.js';
 export { inSeason } from './data.js';
+export { storeLevelInfo, brandLevelInfo, levelTrafficBonus, signColor, uniformColor, lookUnlocked } from './levels.js';
+export { activeFestivals, bannerInfo, nextFestival, realSeason } from './festival.js';
+export { buyDecor, removeDecor, decorBonus, buyLook, setLook, payPoints, pointsTotal, costText } from './shop.js';
+export { unlockCheck } from './cities.js';
 
 // ---------- 亂數 ----------
 let rand = Math.random;
@@ -52,19 +60,30 @@ function makeHeap(cmp) {
 }
 
 // ---------- 城市 ----------
-export function makeCity() {
-  const lots = [];
-  CITY_MAP.forEach((row, y) => [...row].forEach((ch, x) => {
-    const key = CITY_KEY[ch]; const D = DISTRICTS[key];
-    const traffic = Math.round(rnd(D.traffic[0], D.traffic[1]) / 10) * 10;
-    const rent = Math.round(traffic * D.rentPer * rnd(0.9, 1.1) / 1000) * 1000;
-    const w = D.size[0] + rint(-1, 1), d = D.size[1] + rint(-1, 0);
-    lots.push({ id: `${x}-${y}`, x, y, district: key, traffic, rent, w, d, name: `${STREETS[y]} ${x * 12 + rint(1, 9)} 號` });
-  }));
-  return lots;
-}
+// 起始城市台北：用遊戲的亂數產生（每格呼叫次數跟舊版一樣，同一個 seed 的後續亂數序列不變）
+export function makeCity() { return makeCityLots(HOME_CITY, () => rand()); }
 export const lotById = (s, id) => s.lots.find(l => l.id === id);
-export const cheb = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
+// 不同城市的地塊永遠不算相鄰（不會互搶客人）
+export const cheb = (a, b) => (a.city || HOME_CITY) !== (b.city || HOME_CITY) ? Infinity : Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
+export const lotsIn = (s, cid) => s.lots.filter(l => l.city === cid);
+export const cityOfStore = (s, st) => lotById(s, st.lotId)?.city || HOME_CITY;
+export const storesIn = (s, cid) => s.stores.filter(st => cityOfStore(s, st) === cid);
+// 解鎖新城市：花錢（跟開店一樣是資本支出，不進月報損益，不會因此被判虧損）、產生地塊、對手進駐
+// free：測試與 balance harness 用，不檢查條件也不花錢。地塊與對手位置用自己的亂數，不打亂營業亂數
+export function unlockCity(s, cid, { free = false } = {}) {
+  const C = CITIES[cid]; if (!C) return '沒有這個城市';
+  if (s.cities.unlocked.includes(cid)) return '已經解鎖了';
+  if (!free) { const chk = unlockCheck(s, cid, brandLevel(s)); if (!chk.ok) return '還不能解鎖：' + chk.need.join('、'); s.cash -= C.unlock.cost; }
+  const r = P.mkRand(P.hashStr(`${s.brand}|${cid}|${s.day}`));
+  const lots = makeCityLots(cid, r); s.lots.push(...lots);
+  const d = DIFFICULTY[s.diff] || DIFFICULTY.mom;
+  const order = lots.slice().sort((a, b) => a.id < b.id ? -1 : 1).map(l => [l, r()]).sort((a, b) => a[1] - b[1]).map(x => x[0]);
+  for (let i = 0; i < d.rivalStart && i < order.length; i++) s.rival.stores.push({ lotId: order[i].id, rep: 55, price: 0.98 + r() * 0.08, weak: 0 });
+  s.cities.unlocked.push(cid); s.cities.current = cid;
+  addLog(s, `🗺️ 進軍${C.name}！${RIVAL_NAME}在這裡已經有 ${Math.min(d.rivalStart, lots.length)} 家店`);
+  return null;
+}
+export function switchCity(s, cid) { if (!s.cities.unlocked.includes(cid)) return '這個城市還沒解鎖'; s.cities.current = cid; return null; }
 
 export function lotReport(s, lot) {
   const D = DISTRICTS[lot.district];
@@ -120,19 +139,20 @@ export function openStore(s, lotId) {
   const prices = Object.fromEntries(PRODUCTS.map(p => [p.id, p.ref]));
   const st = {
     id: newId(s, 'st'), lotId, w: lot.w, d: lot.d, door: Math.floor(lot.w / 2) - 1, rep: 50,
-    fixtures: [], prices, schedule: [[], [], []], last: null, opened: s.day, idx: s.stores.length,
+    fixtures: [], prices, schedule: [[], [], []], last: null, opened: s.day, idx: s.stores.length, decor: [],
   };
   st.life = P.blankLife();
   s.stores.push(st);
   addLog(s, `🎉 ${s.brand}・${storeName(s, st)} 開張`);
   s.totals.maxStores = Math.max(s.totals.maxStores, s.stores.length);
   P.checkAchievements(s).forEach(m => addLog(s, m));
+  s.levelSeen.stores[st.id] = 1;
   P.ensureQuests(s);
   return null;
 }
 export function storeName(s, st) {
-  const lot = lotById(s, st.lotId);
-  return (s.stores.indexOf(st) === 0 ? '總店' : `${s.stores.indexOf(st) + 1} 號店`) + `（${DISTRICTS[lot.district].name}）`;
+  const lot = lotById(s, st.lotId); const C = CITIES[lot.city] || CITIES[HOME_CITY];
+  return (s.stores.indexOf(st) === 0 ? '總店' : `${s.stores.indexOf(st) + 1} 號店`) + `（${C.short}${lot.area || ''}・${DISTRICTS[lot.district].name}）`;
 }
 
 // ---------- 店面擺設（格子與動線的計算在 grid.js） ----------
@@ -298,13 +318,14 @@ export function rollWeather(m) {
   if (r < 0.75) return 'cloud';
   return 'rain';
 }
-export const festival = (s) => FESTIVALS.find(f => f.m === s.month && f.w === s.week) || null;
+// 這週的節慶（第一個；同一週有好幾個時加成都算，見 activeFestivals）
+export const festival = (s) => activeFestivals(s)[0] || null;
 export function boostsFor(s) {
   const b = {}; const mul = (src) => { if (src) for (const k in src) b[k] = (b[k] || 1) * src[k]; };
   const m = s.month;
   if (m >= 6 && m <= 9) mul({ water: 1.4, tea: 1.3, soda: 1.3, popsicle: 2, icecream: 1.6, oden: 0.5 });
   if (m === 12 || m <= 2) mul({ oden: 1.8, egg: 1.4, coffee: 1.2, popsicle: 0.4, icecream: 0.5 });
-  mul(WEATHER[s.weather].boost); const f = festival(s); if (f) mul(f.boost);
+  mul(WEATHER[s.weather].boost); mul(festivalBoost(activeFestivals(s)).boost);
   PRODUCTS.forEach(p => { if (p.season && !inSeason(p.id, m)) b[p.id] = OFF_SEASON_BOOST; }); // 過季：節慶加成也不算
   return b;
 }
@@ -336,8 +357,9 @@ export function storeTraffic(s, st) {
   s.stores.forEach(o => { if (o !== st && cheb(lotById(s, o.lotId), lot) <= 1) comp += storeScore(o) * 0.6; });
   s.rival.stores.forEach(r => { if (cheb(lotById(s, r.lotId), lot) <= 1) comp += rivalScore(r) * 0.6; });
   const share = comp ? Math.min(1, me / (me + comp) * 1.35) : 1;
-  const f = festival(s);
-  return Math.round(lot.traffic * Math.min(1.4, me) * share * WEATHER[s.weather].traffic * (f?.traffic || 1) * (st.harass ? 0.85 : 1));
+  // 等級與裝飾的人流加成都很小、有上限（見 data.js LEVEL_BONUS、DECOR_RULES）
+  const bonus = 1 + levelTrafficBonus(s, st) + decorBonus(st).traffic;
+  return Math.round(lot.traffic * Math.min(1.4, me) * share * WEATHER[s.weather].traffic * festivalBoost(activeFestivals(s)).traffic * (st.harass ? 0.85 : 1) * bonus);
 }
 
 // ---------- 一天的營業模擬 ----------
@@ -348,6 +370,9 @@ const hourToT = (h) => ((h - 6 + 24) % 24) * 60;
 
 export function simulateStore(s, st, boosts) {
   const lot = lotById(s, st.lotId); const D = DISTRICTS[lot.district];
+  // 地方特色：這個城市的店有幾樣商品特別好賣（台北沒有，舊存檔的結果不變）
+  const cb = CITIES[lot.city]?.boost;
+  if (cb) { boosts = { ...boosts }; for (const k in cb) boosts[k] = (boosts[k] || 1) * cb[k]; }
   const layout = checkLayout(st);
   const badSet = new Set(layout.bad);
   const nav = navOf(st); const { grid, entry } = nav;
@@ -584,7 +609,7 @@ export function simulateStore(s, st, boosts) {
 export const WEEK = 7;
 export function simulateDay(s) {
   const boosts = boostsFor(s);
-  const report = { date: dateText(s), weather: s.weather, fest: festival(s)?.name || null, stores: [], events: [], rev: 0, cogs: 0, wages: 0, spoil: 0 };
+  const report = { date: dateText(s), weather: s.weather, fest: activeFestivals(s).map(f => f.name).join('、') || null, stores: [], events: [], rev: 0, cogs: 0, wages: 0, spoil: 0 };
   P.ensureQuests(s);
   const shown = soldEverywhere(s); const day0 = s.day; const Rs = [];
   rivalDaily(s, report);
@@ -600,6 +625,7 @@ export function simulateDay(s) {
     if (team.length) d += (team.reduce((a, p) => a + p.fri + (p.trait === 'smile' ? 1 : 0), 0) / team.length - 3) * 0.5;
     if (R.closed > R.cust * 0.2) d -= 3;
     d += (50 - st.rep) * 0.03;
+    d += decorBonus(st).rep; // 裝飾：每週一點點口碑
     d = clamp(d, -6, 6); st.rep = clamp(st.rep + d, 0, 100); R.repDelta = d;
     st.last = R; st.harass = 0; Rs.push(R);
     report.stores.push({ id: st.id, name: storeName(s, st), ...R });
@@ -635,6 +661,7 @@ export function simulateDay(s) {
   let month = null;
   if (s.week === 4) { month = endMonth(s); s.week = 1; s.month++; if (s.month > 12) { s.month = 1; s.year++; } } else s.week++;
   P.afterAdvance(s, month).forEach(m => { report.events.push(m); addLog(s, m); });
+  report.levelUps = levelUps(s); report.levelUps.forEach(u => { report.events.push(u.text); addLog(s, u.text); });
   s.weather = rollWeather(s.month);
   s.lastReport = report;
   return { report, month, replays };
@@ -738,14 +765,16 @@ function rivalMonthly(s, rep) {
   R.stores = R.stores.filter(r => r.weak < 3);
   R.cash += 80000;
   if (R.cool > 0) R.cool--; // 展店冷卻：開完一家至少隔兩個月
-  if (!R.cool && R.cash > 500000 && R.stores.length < d.rivalMax && rand() < 0.5) {
-    const free = s.lots.filter(l => !s.stores.some(st => st.lotId === l.id) && !R.stores.some(r => r.lotId === l.id));
+  // 每個城市最多 rivalMax 家（只有台北時跟以前一樣）；只會開在已解鎖的城市
+  const perCity = {}; R.stores.forEach(r => { const c = lotById(s, r.lotId)?.city; perCity[c] = (perCity[c] || 0) + 1; });
+  if (!R.cool && R.cash > 500000 && R.stores.length < d.rivalMax * s.cities.unlocked.length && rand() < 0.5) {
+    const free = s.lots.filter(l => s.cities.unlocked.includes(l.city) && (perCity[l.city] || 0) < d.rivalMax && !s.stores.some(st => st.lotId === l.id) && !R.stores.some(r => r.lotId === l.id));
     let best = null, bs = -1;
     free.forEach(l => {
       const near = s.stores.filter(st => cheb(lotById(s, st.lotId), l) <= 1).length;
       const sc = l.traffic / Math.sqrt(l.rent) * (1 + 0.4 * near) * rnd(0.8, 1.2);
       if (sc > bs) { bs = sc; best = l; }
     });
-    if (best) { R.cool = RIVAL_COOLDOWN; R.cash -= 450000; R.stores.push({ lotId: best.id, rep: 50, price: rnd(0.95, 1.05), weak: 0 }); rep.events.push(`🐳 ${RIVAL_NAME}在${DISTRICTS[best.district].name}「${best.name}」開了新店`); }
+    if (best) { R.cool = RIVAL_COOLDOWN; R.cash -= 450000; R.stores.push({ lotId: best.id, rep: 50, price: rnd(0.95, 1.05), weak: 0 }); rep.events.push(`🐳 ${RIVAL_NAME}在${CITIES[best.city]?.short || ''}${DISTRICTS[best.district].name}「${best.name}」開了新店`); }
   }
 }

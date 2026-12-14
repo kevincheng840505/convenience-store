@@ -102,6 +102,10 @@ function asV4(s) {
   [...o.staff, ...o.candidates].forEach(p => delete p.career);
   o.stores.forEach(st => { delete st.life; SEASONAL.forEach(id => delete st.prices[id]); });
   SEASONAL.forEach(id => delete o.warehouse[id]);
+  // 第 2 階段（六都、裝飾、外觀、等級提示）的欄位 v4 也沒有
+  for (const k of ['cities', 'look', 'levelSeen']) delete o[k];
+  o.lots.forEach(l => { delete l.city; delete l.area; delete l.landmark; });
+  o.stores.forEach(st => delete st.decor);
   return o;
 }
 test('v4 舊存檔升級到 v5：新欄位補齊、季節商品齊全、舊資料保留', async () => {
@@ -169,6 +173,6 @@ test('v5 留存欄位壞掉會被擋下來，預設值可以通過', () => {
   for (const [name, f] of Object.entries(cases)) { const s = clone(base); f(s); assert.equal(parseSave(serialize(s)).ok, false, name); }
   const ok = clone(base);
   ok.challenge = { id: 'speedrun' }; ok.districtTitles.school = 2; ok.hallOfFame.push({ name: '晴天便利' });
-  ok.decor.owned.push('lamp'); ok.decor.placed[ok.stores[0].id] = ['lamp'];
+  ok.decor.owned.push('sign-xmas'); ok.stores[0].decor.push('xmastree', 'lights'); ok.seasonCoins.snow = 3;
   assert.ok(parseSave(serialize(ok)).ok);
 });

@@ -1,8 +1,11 @@
 // 留存系統：任務、圖鑑、成就、各種之後階段要用的欄位預設值（不碰 DOM、不用全域亂數，可以直接用 node 測試）
 // 這裡只 import data.js，sim.js 與 save.js 都可以用，不會循環。
 import {
-  PRODUCTS, PROD, CAT_NAMES, CUSTOMER_TYPES, DISTRICTS, QUEST_TEMPLATES, QUEST_RULES, CAT_TITLES, ACHIEVEMENTS,
+  PRODUCTS, PROD, CAT_NAMES, CUSTOMER_TYPES, DISTRICTS, QUEST_TEMPLATES, QUEST_RULES, CAT_TITLES, ACHIEVEMENTS, COINS, inSeason,
 } from './data.js';
+import { tagHomeLot, HOME_CITY } from './cities.js';
+import { storeLevel, brandLevel } from './levels.js';
+import { FEST, activeFestivals } from './festival.js';
 
 const WEEK = 7; // 一天代表一週（跟 sim.js 一樣）
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -19,7 +22,7 @@ export const dayDate = (d) => ({ year: Math.floor(d / 48) + 1, month: Math.floor
 export const dayLabel = (d) => { const t = dayDate(d); return `${t.year}/${t.month}/W${t.week}`; };
 
 // ---------- 預設值 ----------
-export const blankQuests = () => ({ week: [], month: [], log: [], n: 0, last: null });
+export const blankQuests = () => ({ week: [], month: [], event: [], log: [], n: 0, last: null });
 export const blankEntry = () => ({ sold: 0, best: 0, out: 0, first: -1 });
 export const blankTotals = () => ({ rev: 0, weeks: 0, profitMonths: 0, rivalsClosed: 0, noOutWeeks: 0, questsDone: 0, questsFailed: 0, maxStores: 0 });
 export const blankCareer = (joined = -1) => ({ joined, weeks: 0, xp: 0, lv: 1 });
@@ -35,8 +38,7 @@ export function fillDefaults(s) {
   s.achievements ??= {};
   s.brandPoints ??= 0;
   s.title ??= null;
-  s.decor ??= { points: 0, owned: [], placed: {} };
-  s.seasonCoins ??= 0;
+  s.decor ??= { points: 0, owned: [] };
   s.stamps ??= { count: 0, redeemed: 0 };
   s.tutorial ??= { step: 0, done: false, seen: [] };
   if (s.challenge === undefined) s.challenge = null;
@@ -50,22 +52,38 @@ export function fillDefaults(s) {
     PRODUCTS.forEach(p => { if (typeof st.prices[p.id] !== 'number') st.prices[p.id] = p.ref; });
   });
   PRODUCTS.forEach(p => { if (!Number.isInteger(s.warehouse[p.id])) s.warehouse[p.id] = 0; });
+  return fillPhase2(s);
+}
+// 第 2 階段的欄位（城市、季節代幣、店面裝飾、外觀、升級提示、季節任務）。
+// v5 還沒發布，第 1 階段開發中存的 v5 檔沒有這些欄位，讀檔時也只補這一段（第 1 階段的欄位缺了照樣擋下來）
+export function fillPhase2(s) {
+  if (!Array.isArray(s.lots) || !Array.isArray(s.stores)) return s;
+  s.lots.forEach(l => { if (!l.city || l.city === HOME_CITY) tagHomeLot(l); });
+  s.cities ??= { unlocked: [HOME_CITY], current: HOME_CITY };
+  if (s.quests && !Array.isArray(s.quests.event)) s.quests.event = [];
+  if (typeof s.seasonCoins === 'number' || s.seasonCoins == null) s.seasonCoins = { snow: Number.isInteger(s.seasonCoins) ? s.seasonCoins : 0, lucky: 0 };
+  s.look ??= { sign: 'auto', uniform: 'green' };
+  // 第 1 階段預留的 decor.placed（店編號 → 裝飾）搬到各店自己的 st.decor
+  const placed = s.decor?.placed;
+  s.stores.forEach(st => { st.decor ??= Array.isArray(placed?.[st.id]) ? placed[st.id].filter(x => typeof x === 'string').slice(0, 4) : []; });
+  if (s.decor) delete s.decor.placed;
+  // 已經達到的等級當作看過了，讀舊檔不會一次跳一堆升級視窗
+  if (s.decor && s.totals) s.levelSeen ??= { brand: brandLevel(s), stores: Object.fromEntries(s.stores.map(st => [st.id, storeLevel(st)])) };
   return s;
 }
 
-// ---------- 等級（由累計數字推算，不另外存） ----------
-export const storeLevel = (st) => Math.min(10, 1 + Math.floor(Math.sqrt((st.life?.rev || 0) / 500000)));
-export const brandLevel = (s) => Math.min(20, 1 + Math.floor(Math.sqrt((s.brandPoints || 0) / 10)));
+// ---------- 等級（由累計數字推算，不另外存；公式在 levels.js） ----------
+export { storeLevel, brandLevel } from './levels.js';
 
 // ---------- 每週數據 ----------
 // Rs：每家店當天的營業結果（sim.js 的 R）；回傳換算成整週的數字，任務、上週基準都用它
 export function weekMetrics(Rs, stores) {
-  const m = { stores: stores.length, rev: 0, items: 0, served: 0, cust: 0, happy: 0, outN: 0, coffee: 0, maxRep: 0, byType: {}, byCat: {} };
+  const m = { stores: stores.length, rev: 0, items: 0, served: 0, cust: 0, happy: 0, outN: 0, coffee: 0, maxRep: 0, byType: {}, byCat: {}, byProd: {} };
   Rs.forEach(R => {
     m.rev += R.rev * WEEK; m.items += R.items * WEEK; m.served += R.served * WEEK; m.cust += R.cust * WEEK;
     m.happy += R.mood.happy * WEEK; m.outN += R.outN * WEEK; m.coffee += (R.sold.coffee || 0) * WEEK;
     for (const k in R.byType) m.byType[k] = (m.byType[k] || 0) + R.byType[k] * WEEK;
-    for (const k in R.sold) { const c = PROD[k].cat; m.byCat[c] = (m.byCat[c] || 0) + R.sold[k] * WEEK; }
+    for (const k in R.sold) { const c = PROD[k].cat; m.byCat[c] = (m.byCat[c] || 0) + R.sold[k] * WEEK; m.byProd[k] = (m.byProd[k] || 0) + R.sold[k] * WEEK; }
   });
   m.maxRep = stores.reduce((a, st) => Math.max(a, st.rep), 0);
   return m;
@@ -123,7 +141,9 @@ export function makeQuest(s, tpl, scope, rng, param = pickParam(s, tpl, rng)) {
   let target;
   if (T.kind === 'sum') target = niceRound(v * weeks * (scope === 'week' ? 0.93 + rng() * 0.14 : 0.97 + rng() * 0.08));
   else if (T.kind === 'cap') target = niceRound(Math.max(WEEK * Math.max(1, s.stores.length), v * 0.8) * weeks);
-  else target = Math.min(scope === 'week' ? 95 : 98, Math.floor(v) + (scope === 'week' ? 1 : weeks));
+  // 口碑（peak）：週任務＝守住目前水準（容許掉 1 分），月任務＝比現在多 1 分。
+  // 第 1 階段是「週 +1、月 +剩餘週數」，口碑會往 50 回歸，量下來幾乎做不到，所以調低
+  else target = Math.max(40, Math.min(scope === 'week' ? 93 : 95, Math.floor(v) + (scope === 'week' ? -1 : 1)));
   const rev = Math.max(0, estimate(s, 'revenue'));
   const cash = T.pay === 'cash' ? Math.max(R.minCash, round100(rev * weeks * (scope === 'week' ? R.weekCash : R.monthCash))) : 0;
   const rep = T.pay === 'rep' ? (scope === 'week' ? R.weekRep : R.monthRep) : 0;
@@ -131,14 +151,14 @@ export function makeQuest(s, tpl, scope, rng, param = pickParam(s, tpl, rng)) {
 }
 const questRng = (s, salt) => mkRand(hashStr(`${s.brand}|${s.day}|${s.quests.n}|${salt}`) ^ (s.lots[0]?.traffic || 0));
 export function genWeekQuests(s) {
-  const rng = questRng(s, 'w'); const keys = Object.keys(QUEST_TEMPLATES); const out = [];
+  const rng = questRng(s, 'w'); const keys = Object.keys(QUEST_TEMPLATES).filter(k => !QUEST_TEMPLATES[k].event); const out = [];
   // 洗牌後依序挑能出的，不重複模板
   for (let i = keys.length - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); [keys[i], keys[j]] = [keys[j], keys[i]]; }
   for (const k of keys) { if (out.length >= QUEST_RULES.weekN) break; const q = makeQuest(s, k, 'week', rng); if (q) out.push(q); }
   return out;
 }
 export function genMonthQuest(s) {
-  const rng = questRng(s, 'm'); const keys = Object.keys(QUEST_TEMPLATES).filter(k => QUEST_TEMPLATES[k].kind !== 'peak' || s.week <= 2);
+  const rng = questRng(s, 'm'); const keys = Object.keys(QUEST_TEMPLATES).filter(k => !QUEST_TEMPLATES[k].event && (QUEST_TEMPLATES[k].kind !== 'peak' || s.week <= 2));
   for (let tries = 0; tries < keys.length * 2; tries++) { const q = makeQuest(s, keys[Math.floor(rng() * keys.length)], 'month', rng); if (q) return q; }
   return null;
 }
@@ -147,16 +167,36 @@ export function ensureQuests(s) {
   if (!s.stores.length || s.gameOver) return;
   if (!s.quests.week.length) s.quests.week = genWeekQuests(s);
   if (!s.quests.month.length) { const q = genMonthQuest(s); if (q) s.quests.month = [q]; }
+  if (!s.quests.event.length) s.quests.event = genEventQuests(s);
+}
+// ---------- 季節任務：節慶週額外出（重用任務系統，scope＝event），獎勵是季節代幣 ----------
+export function genEventQuests(s) {
+  const out = []; const n = Math.max(1, s.stores.length);
+  activeFestivals(s).filter(f => f.coin).forEach(f => {
+    const rng = questRng(s, 'e' + f.id); const R = QUEST_RULES;
+    const mk = (tpl, param, target) => ({ id: s.quests.n++, tpl, param, scope: 'event', fest: f.id, target, prog: 0, start: s.day, end: s.day, cash: 0, rep: 0, decor: 0, coin: f.coin, coins: R.eventCoins[tpl] });
+    // 加成商品裡挑一個進得到貨的（季節商品優先）：目標＝上週賣量依加成換算的八成，沒賣過就每店 base 件的一半
+    const cands = Object.keys(f.boost).filter(p => inSeason(p, s.month) && f.boost[p] >= 1.5).sort();
+    const pool = cands.filter(p => PROD[p].season).length ? cands.filter(p => PROD[p].season) : cands;
+    if (pool.length) {
+      const pid = pool[Math.floor(rng() * pool.length)]; const T = QUEST_TEMPLATES.fest;
+      const last = (s.lastSold?.[pid] || 0) * WEEK * f.boost[pid] / (s.lastBoost?.[pid] || 1);
+      out.push(mk('fest', pid, niceRound(Math.max(T.base * n * 0.5, last * 0.8))));
+    }
+    const served = estimate(s, 'served');
+    out.push(mk('festcrowd', null, niceRound(Math.max(QUEST_TEMPLATES.festcrowd.base * n * 0.5, served * 0.9 * (f.traffic || 1)))));
+  });
+  return out;
 }
 export function questText(q) {
   const T = QUEST_TEMPLATES[q.tpl];
-  const p = T.param === 'type' ? CUSTOMER_TYPES[q.param]?.name : T.param === 'cat' ? CAT_NAMES[q.param] : '';
+  const p = T.param === 'type' ? CUSTOMER_TYPES[q.param]?.name : T.param === 'cat' ? CAT_NAMES[q.param] : T.param === 'prod' ? PROD[q.param]?.name : '';
   return T.text.replace('{n}', Math.round(q.target).toLocaleString('en-US')).replace('{p}', p || '');
 }
-export const questTitle = (q) => `${q.scope === 'week' ? '週' : '月'}・${QUEST_TEMPLATES[q.tpl].name}`;
+export const questTitle = (q) => q.scope === 'event' ? `${FEST[q.fest]?.icon || '🎊'}${FEST[q.fest]?.name || '節慶'}・${QUEST_TEMPLATES[q.tpl].name}` : `${q.scope === 'week' ? '週' : '月'}・${QUEST_TEMPLATES[q.tpl].name}`;
 // 進度 0～1（cap 類：用掉多少額度）
 export function questRatio(q) { return clamp(q.prog / Math.max(1, q.target), 0, 1); }
-export function rewardText(q) { return [q.cash ? `$${q.cash.toLocaleString('en-US')}` : '', q.rep ? `全店口碑 +${q.rep}` : '', q.decor ? `裝飾點 +${q.decor}` : ''].filter(Boolean).join('、'); }
+export function rewardText(q) { return [q.cash ? `$${q.cash.toLocaleString('en-US')}` : '', q.rep ? `全店口碑 +${q.rep}` : '', q.decor ? `裝飾點 +${q.decor}` : '', q.coins ? `${COINS[q.coin].icon}${COINS[q.coin].name} +${q.coins}` : ''].filter(Boolean).join('、'); }
 
 // 這週結束：更新進度、結算到期或提早達成的任務。day＝剛營業完的那一週
 export function advanceQuests(s, m, day) {
@@ -164,6 +204,7 @@ export function advanceQuests(s, m, day) {
   const settle = (q, ok) => {
     if (ok) {
       s.cash += q.cash; s.decor.points += q.decor;
+      if (q.coins) s.seasonCoins[q.coin] = (s.seasonCoins[q.coin] || 0) + q.coins;
       if (q.rep) s.stores.forEach(st => { st.rep = clamp(st.rep + q.rep, 0, 100); });
       s.totals.questsDone++;
       ev.push(`✅ 任務完成「${QUEST_TEMPLATES[q.tpl].name}」：${questText(q)}，獎勵 ${rewardText(q)}`);
@@ -171,7 +212,7 @@ export function advanceQuests(s, m, day) {
     s.quests.log.unshift({ t: `${questTitle(q)}：${questText(q)}`, ok, day });
     s.quests.log.length = Math.min(s.quests.log.length, QUEST_RULES.logMax);
   };
-  for (const scope of ['week', 'month']) {
+  for (const scope of ['week', 'month', 'event']) {
     s.quests[scope] = s.quests[scope].filter(q => {
       if (q.start > day) return true;
       const T = QUEST_TEMPLATES[q.tpl]; const v = metricOf(m, q.tpl, q.param);

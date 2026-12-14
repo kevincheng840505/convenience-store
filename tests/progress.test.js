@@ -64,7 +64,7 @@ test('任務結算：達標給獎勵、沒達標失敗、月任務期限內不�
   const ok = quest(s, 'items', 'week', { target: 5000 });
   const fail = quest(s, 'served', 'week', { target: 99999 });
   const mon = quest(s, 'revenue', 'month', { target: 1e7, end: day + 3 });
-  s.quests.week = [ok, fail]; s.quests.month = [mon];
+  s.quests.week = [ok, fail]; s.quests.month = [mon]; s.quests.event = []; // 開局是跨年週，先把季節任務拿掉
   const cash = s.cash, decor = s.decor.points;
   const ev = P.advanceQuests(s, metrics(), day);
   assert.equal(s.cash, cash + ok.cash);
@@ -81,7 +81,7 @@ test('任務結算：達標給獎勵、沒達標失敗、月任務期限內不�
 
 test('任務結算：缺貨上限超過就失敗、守到期限才成功、沒營業不算；口碑任務加全店口碑', () => {
   const s = playing(); const day = s.day;
-  s.quests.month = [];
+  s.quests.month = []; s.quests.event = [];
   s.quests.week = [quest(s, 'stockout', 'week', { target: 100 })];
   P.advanceQuests(s, metrics({ outN: 101 }), day); assert.equal(s.totals.questsFailed, 1);
   s.quests.week = [quest(s, 'stockout', 'week', { target: 100 })];
