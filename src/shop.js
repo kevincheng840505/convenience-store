@@ -3,7 +3,7 @@
 //   ・裝飾點：有兩個池——主存檔 s.decor.points（週／月任務給的）與 meta 存檔 meta.decor（每日簽到給的，跨存檔保留）。
 //     介面顯示兩邊合計；扣款時「先扣這局的任務點數，不夠再扣簽到點數」，簽到點數比較珍貴（開新遊戲也還在）所以留到最後。
 //   ・季節代幣：s.seasonCoins.snow（雪花幣）、s.seasonCoins.lucky（福袋券），只能換外觀，不能換現金或能力。
-import { DECOR, DECOR_RULES, SIGN_COLORS, UNIFORMS, COINS } from './data.js';
+import { DECOR, DECOR_RULES, SIGN_COLORS, UNIFORMS, COINS, COIN_EXCHANGE } from './data.js';
 import { lookUnlocked, lookKey } from './levels.js';
 
 export const pointsTotal = (s, meta) => s.decor.points + (meta ? meta.decor : 0);
@@ -59,4 +59,20 @@ export function setLook(s, kind, id) {
   if (kind === 'sign' && id === 'auto') { s.look.sign = 'auto'; return null; }
   if (!lookUnlocked(s, kind, id)) return '還沒解鎖';
   s.look[kind] = id; return null;
+}
+
+// ---------- 季節代幣換裝飾點（第 3 階段裝飾商店）：只能拿來買外觀；沒有任何付費管道 ----------
+export function exchangeCoins(s, coin, n = 1) {
+  const rate = COIN_EXCHANGE[coin]; if (!rate) return '這種代幣不能兌換';
+  n = Math.floor(n); if (!(n > 0)) return '數量不對';
+  if ((s.seasonCoins[coin] || 0) < n) return `${COINS[coin].name}不足`;
+  s.seasonCoins[coin] -= n; s.decor.points += n * rate; return null;
+}
+// 商店清單：每一項 { kind, id, name, icon, item, owned, lockLv }（介面照這份畫）
+export function shopCatalog(s) {
+  const out = [];
+  Object.entries(DECOR).forEach(([id, D]) => out.push({ kind: 'decor', id, name: D.name, icon: D.icon, item: D }));
+  Object.entries(SIGN_COLORS).forEach(([id, L]) => out.push({ kind: 'sign', id, name: '招牌・' + L.name, icon: '🪧', item: L, owned: lookUnlocked(s, 'sign', id), lockLv: L.lv || 0 }));
+  Object.entries(UNIFORMS).forEach(([id, L]) => out.push({ kind: 'uniform', id, name: '制服・' + L.name, icon: '👕', item: L, owned: lookUnlocked(s, 'uniform', id), lockLv: L.lv || 0 }));
+  return out;
 }

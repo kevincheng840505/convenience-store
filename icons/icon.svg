@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="512" height="512">
+  <rect width="100" height="100" rx="18" fill="#fffaf0"/>
+  <rect x="18" y="40" width="64" height="44" fill="#f3e6cc"/>
+  <rect x="12" y="16" width="76" height="22" rx="4" fill="#3f8f4a"/>
+  <text x="50" y="34" text-anchor="middle" font-size="18" font-weight="700" fill="#fff" font-family="'Noto Sans TC','PingFang TC','Microsoft JhengHei',sans-serif">便</text>
+  <rect x="12" y="38" width="76" height="5" fill="#f0731f"/>
+  <g>
+    <rect x="12" y="43" width="12.67" height="6" fill="#3f8f4a"/><circle cx="18.33" cy="49" r="6.33" fill="#3f8f4a"/>
+    <rect x="24.67" y="43" width="12.67" height="6" fill="#fff"/><circle cx="31" cy="49" r="6.33" fill="#fff"/>
+    <rect x="37.33" y="43" width="12.67" height="6" fill="#3f8f4a"/><circle cx="43.67" cy="49" r="6.33" fill="#3f8f4a"/>
+    <rect x="50" y="43" width="12.67" height="6" fill="#fff"/><circle cx="56.33" cy="49" r="6.33" fill="#fff"/>
+    <rect x="62.67" y="43" width="12.67" height="6" fill="#3f8f4a"/><circle cx="69" cy="49" r="6.33" fill="#3f8f4a"/>
+    <rect x="75.33" y="43" width="12.67" height="6" fill="#fff"/><circle cx="81.67" cy="49" r="6.33" fill="#fff"/>
+  </g>
+  <rect x="23" y="58" width="24" height="18" rx="1.5" fill="#bfe3f0"/>
+  <rect x="34.5" y="58" width="1" height="18" fill="#fff"/>
+  <rect x="55" y="57" width="22" height="27" rx="1.5" fill="#2f6b38"/>
+  <rect x="58" y="61" width="16" height="17" fill="#bfe3f0"/>
+  <rect x="8" y="84" width="84" height="4" fill="#6b5d4f"/>
+</svg>

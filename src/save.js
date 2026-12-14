@@ -1,5 +1,6 @@
 // 存檔：序列化、驗證、版本升級、損毀備份（不碰 DOM，storage 由外面傳進來，可以直接用 node 測試）
-import { PROD, PRODUCTS, FIXTURES, DISTRICTS, TRAITS, WEATHER, DIFFICULTY, CUSTOMER_TYPES, CAT_NAMES, QUEST_TEMPLATES, ACHIEVEMENTS, FESTIVALS, COINS, DECOR, DECOR_RULES, SIGN_COLORS, UNIFORMS, BRAND_LEVELS, STORE_LEVELS } from './data.js';
+import { PROD, PRODUCTS, FIXTURES, DISTRICTS, TRAITS, WEATHER, DIFFICULTY, CUSTOMER_TYPES, CAT_NAMES, QUEST_TEMPLATES, ACHIEVEMENTS, FESTIVALS, COINS, DECOR, DECOR_RULES, SIGN_COLORS, UNIFORMS, BRAND_LEVELS, STORE_LEVELS,
+  SPECIALTIES, RARITY, HALL_MAX, BUYOUT_RULES, STAMP_RULES, CHALLENGE_GOALS } from './data.js';
 import { fillDefaults, fillPhase2, checkAchievements, blankTotals, DEPART_WHY, DEPART_MAX } from './progress.js';
 import { CITIES, HOME_CITY, tagHomeLot } from './cities.js';
 
@@ -94,6 +95,7 @@ function checkStaff(p, where) {
 }
 function checkStore(st, lotIds, staffIds) {
   need(isObj(st) && ID.test(st.id) && lotIds.has(st.lotId), '店面位置');
+  need(st.manager === null || (typeof st.manager === 'string' && staffIds.has(st.manager)), '店長');
   need(Array.isArray(st.decor) && st.decor.length <= DECOR_RULES.max && st.decor.every(x => typeof x === 'string' && has(DECOR, x)), '店面裝飾');
   uniq(st.decor, '店面裝飾');
   need(int(st.w, 4, 30) && int(st.d, 4, 30) && int(st.door, 0, st.w - 2), '店面尺寸');
@@ -150,10 +152,15 @@ export function validate(s) {
   need(isObj(s.rival) && num(s.rival.cash) && int(s.rival.cool, 0) && Array.isArray(s.rival.stores), '對手');
   s.rival.stores.forEach(r => need(isObj(r) && lotIds.has(r.lotId) && num(r.rep) && num(r.price) && num(r.weak), '對手店面'));
   uniq([...s.stores, ...s.rival.stores].map(x => x.lotId), '地塊佔用');
+  uniq(s.stores.map(st => st.manager).filter(Boolean), '店長（一個人只能當一家店的店長）');
+  need(Array.isArray(s.buyouts) && s.buyouts.length <= BUYOUT_RULES.max && s.buyouts.every(b => isObj(b) && lotIds.has(b.lotId) && int(b.until, 0) && int(b.price, 1)), '收購機會');
   checkProgress(s);
   return s;
 }
 // ---------- 留存欄位 ----------
+// 離職名單、名人堂的能力快照（第 3 階段才有，舊紀錄沒有也可以）
+const RARE = Object.fromEntries(RARITY.map(r => [r.id, r]));
+const snapOk = (d) => d.sta === undefined || (['sta', 'spd', 'fri', 'care'].every(k => int(d[k], 1, 5)) && (d.trait === null || has(TRAITS, d.trait)) && int(d.weeks, 0) && typeof d.rarity === 'string' && has(RARE, d.rarity));
 const METRIC_KEYS = ['stores', 'rev', 'items', 'served', 'cust', 'happy', 'outN', 'coffee', 'maxRep'];
 const FEST_IDS = Object.fromEntries(FESTIVALS.map(f => [f.id, f]));
 function questOk(q, scope) {
@@ -187,16 +194,20 @@ function checkProgress(s) {
   need(isObj(s.look) && (s.look.sign === 'auto' || (typeof s.look.sign === 'string' && has(SIGN_COLORS, s.look.sign))) && typeof s.look.uniform === 'string' && has(UNIFORMS, s.look.uniform), '招牌與制服');
   const LS = s.levelSeen;
   need(isObj(LS) && int(LS.brand, 1, BRAND_LEVELS.length) && isObj(LS.stores) && Object.entries(LS.stores).every(([k, v]) => ID.test(k) && int(v, 1, STORE_LEVELS.length)), '等級紀錄');
-  need(isObj(s.stamps) && int(s.stamps.count, 0) && int(s.stamps.redeemed, 0), '集點');
+  need(isObj(s.stamps) && int(s.stamps.count, 0) && int(s.stamps.redeemed, 0, STAMP_RULES.rewards.length) && keysIn(s.stamps.byType, CUSTOMER_TYPES) && keysIn(s.stamps.bySite, DISTRICTS)
+    && Object.values(s.stamps.byType).every(v => v >= 0) && Object.values(s.stamps.bySite).every(v => v >= 0), '集章冊');
   need(isObj(s.tutorial) && int(s.tutorial.step, 0) && typeof s.tutorial.done === 'boolean' && Array.isArray(s.tutorial.seen) && s.tutorial.seen.every(x => str(x)), '教學進度');
-  need(s.challenge === null || (isObj(s.challenge) && str(s.challenge.id) && ID.test(s.challenge.id)), '挑戰');
+  const CH = s.challenge;
+  need(CH === null || (isObj(CH) && str(CH.id) && ID.test(CH.id)
+    && (CH.goal === undefined || (typeof CH.goal === 'string' && has(CHALLENGE_GOALS, CH.goal) && int(CH.weeks, 1, 52) && int(CH.start, 0) && num(CH.best) && Array.isArray(CH.tiers) && CH.tiers.length === 3 && CH.tiers.every(num)))), '挑戰');
   need(intMap(s.districtTitles, DISTRICTS, 0, 10), '地段稱號');
-  need(Array.isArray(s.hallOfFame) && s.hallOfFame.length <= 50 && s.hallOfFame.every(h => isObj(h) && str(h.name, 40)), '名人堂');
-  need(Array.isArray(s.departed) && s.departed.length <= DEPART_MAX && s.departed.every(d => isObj(d) && ID.test(d.id) && str(d.name) && num(d.days) && has(DEPART_WHY, d.why) && int(d.day, 0)), '離職名單');
+  need(Array.isArray(s.hallOfFame) && s.hallOfFame.length <= HALL_MAX && s.hallOfFame.every(h => isObj(h) && str(h.name, 40) && snapOk(h) && (h.spec === undefined || (typeof h.spec === 'string' && has(SPECIALTIES, h.spec)))), '名人堂');
+  need(Array.isArray(s.departed) && s.departed.length <= DEPART_MAX && s.departed.every(d => isObj(d) && ID.test(d.id) && str(d.name) && num(d.days) && has(DEPART_WHY, d.why) && int(d.day, 0) && snapOk(d)), '離職名單');
   const T = s.totals;
   need(isObj(T) && Object.keys(blankTotals()).every(k => num(T[k]) && T[k] >= 0), '累計紀錄');
 }
 function tidy(s) {
+  s.buyouts = s.buyouts.filter(b => !s.stores.some(st => st.lotId === b.lotId) && !s.rival.stores.some(r => r.lotId === b.lotId));
   s.stores.forEach(st => { if (st.last && !lastOk(st.last)) st.last = null; });
   ['lastSold', 'lastMissed', 'lastBoost'].forEach(k => { if (s[k] && !keysIn(s[k], PROD)) delete s[k]; });
   delete s.lastReport; // 只有營業當下會用到
@@ -219,8 +230,9 @@ export function parseSave(text) {
 }
 export const corruptKeys = (storage) => Object.keys(storage).filter(k => k.startsWith(SAVE_KEY + '-corrupt-')).sort();
 // 讀取進度。損毀時原文會先另存一份，再讓玩家開新遊戲；另存失敗（例如空間滿了）會標 backedUp: false
-export function loadSave(storage, now = Date.now()) {
-  let raw; try { raw = storage.getItem(SAVE_KEY); } catch (e) { return { status: 'none' }; }
+// key：哪個存檔槽（預設第 1 槽＝SAVE_KEY）；損毀備份一律存在 SAVE_KEY-corrupt-時間
+export function loadSave(storage, now = Date.now(), key = SAVE_KEY) {
+  let raw; try { raw = storage.getItem(key); } catch (e) { return { status: 'none' }; }
   if (raw == null) return { status: 'none' };
   const r = parseSave(raw);
   if (r.ok) return { status: 'ok', state: r.state };

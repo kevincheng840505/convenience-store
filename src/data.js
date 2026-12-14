@@ -103,8 +103,22 @@ export const FIXTURES = {
   rack:    { name: '書報架',     w: 1, d: 1, cost: 6000,  cats: ['book'],   slots: 3, cap: 15, tiers: ['eye', 'eye', 'low'], color: '#d8c4e8', h: 1.5 },
   coffee:  { name: '咖啡機',     w: 1, d: 1, cost: 45000, cats: ['coffee'], slots: 1, cap: 200, tiers: ['eye'], color: '#5a4a44', h: 1.3, needCounter: true },
   counter: { name: '收銀櫃台',   w: 2, d: 1, cost: 20000, cats: [], slots: 0, cap: 0, tiers: [], color: '#c08850', h: 1.0, isCounter: true },
+  // 服務設施（第 3 階段）：不放商品，帶來額外客人（見 SERVICES）。fixed＝廠商合約設備，只能移動、不能賣掉，套用建議配置也不會被拆
+  atm:     { name: 'ATM 提款機', w: 1, d: 1, cost: 15000, cats: [], slots: 0, cap: 0, tiers: [], color: '#2f6db5', h: 1.7, service: true, fixed: true },
+  parcel:  { name: '包裹櫃',     w: 2, d: 1, cost: 18000, cats: [], slots: 0, cap: 0, tiers: [], color: '#e0a030', h: 1.9, service: true, fixed: true },
+  seats:   { name: '座位區',     w: 2, d: 1, cost: 16000, cats: [], slots: 0, cap: 0, tiers: [], color: '#c8a070', h: 1.0, service: true },
+  copier:  { name: '多功能事務機', w: 1, d: 1, cost: 24000, cats: [], slots: 0, cap: 0, tiers: [], color: '#e8e8e8', h: 1.2, service: true },
 };
 export const TIER_MULT = { eye: 1.25, low: 0.8 };
+// 服務設施的效果：traffic＝全部客群多來的比例；byType＝某些客群再多來的比例（多來的人會走去用設施，順路可能順手買）
+// rep＝每週口碑。每家店每種一台；同一客群的加成合計有上限 SERVICE_RULES.cap（保守，balance harness 量過）
+export const SERVICES = {
+  atm:    { traffic: 0.01, byType: { resident: 0.02, rich: 0.02, driver: 0.02, worker: 0.01 }, desc: '領錢順便買東西：住戶、司機、高收入住戶多來一點' },
+  parcel: { traffic: 0.005, byType: { resident: 0.03, student: 0.02, office: 0.02 }, desc: '取寄包裹：住戶、學生、上班族多來一點' },
+  seats:  { traffic: 0, byType: { student: 0.03, office: 0.02, night: 0.03 }, rep: 0.05, desc: '坐下來吃：學生、夜貓族多來，口碑每週 +0.05' },
+  copier: { traffic: 0, byType: { student: 0.03, office: 0.03 }, desc: '影印、繳費、列印：學生和上班族多來一點' },
+};
+export const SERVICE_RULES = { cap: 0.06, repCap: 0.1 };
 
 // ---------- 地段 ----------
 export const DISTRICTS = {
@@ -155,6 +169,34 @@ export const SHIFTS = [
   { name: '大夜', from: 22, to: 30 },
 ];
 export const MIN_WAGE = 196; // 基本時薪
+
+// ---------- 員工生涯（第 3 階段） ----------
+// 專長＝最高的能力（同分照這個順序）；年資＝有排班的週數
+export const SPECIALTIES = {
+  spd:  { name: '收銀快手', desc: '速度最高：結帳快，排隊的人少' },
+  fri:  { name: '親切招牌', desc: '親和最高：客人比較有耐心，口碑加分' },
+  care: { name: '補貨達人', desc: '細心最高：補貨快，比較少缺貨' },
+  sta:  { name: '鐵人',     desc: '體力最高：連班、大夜比較撐得住' },
+};
+export const SENIORITY = [
+  { weeks: 0, name: '新人' }, { weeks: 4, name: '正職' }, { weeks: 12, name: '資深' }, { weeks: 24, name: '老鳥' }, { weeks: 48, name: '元老' },
+];
+// 稀有度＝四項能力總和＋個性分（好個性 +1、壞個性 -1）；純粹看數值，沒有抽卡、沒有付費
+export const TRAIT_SCORE = { owl: 1, smile: 1, quick: 1, loyal: 1, late: -1, picky: -1, student: 0 };
+export const RARITY = [
+  { id: 'common', name: '普通', min: 0,  color: '#8a8a8a' },
+  { id: 'rare',   name: '優秀', min: 13, color: '#2f7fd0' },
+  { id: 'legend', name: '傳奇', min: 17, color: '#d08a1a' },
+];
+// 徵才：普通刊登＝便宜、人多、品質普通；金牌獵才＝貴、人少、品質好（q：能力加成等級）
+export const JOB_ADS = {
+  normal: { name: '普通刊登', cost: 8000,  n: 4, desc: '4 位應徵者，偶爾有不錯的人' },
+  gold:   { name: '金牌獵才', cost: 40000, n: 2, desc: '2 位應徵者，能力明顯比較好，期望薪資也高' },
+};
+// 店長：條件與加成（保守）
+export const MANAGER_RULES = { weeks: 12, level: 3, mood: 50, rep: 0.3, teamMood: 0.5, expect: 25 };
+export const RETIRE_WEEKS = 48; // 年資滿一年可以光榮退休，進名人堂
+export const HALL_MAX = 50;
 
 // ---------- 天氣與季節 ----------
 export const WEATHER = {
@@ -298,3 +340,46 @@ export const BRAND_LEVELS = [
 // 人流加成（保守）：店面每升一級 +0.5%（最多 +2%），品牌每升一級 +0.25%（最多 +1%）。
 // 用 balance harness 量過：+1%／級會讓 steady 機器人 12 個月破產率從 67% 掉到 27%，所以壓到這個幅度
 export const LEVEL_BONUS = { store: 0.0025, storeCap: 0.01, brand: 0, brandCap: 0 };
+
+// ---------- 地段稱號（第 3 階段）：同一種地段的店數與市佔（全台已解鎖城市，我的店／（我的＋大鯨）） ----------
+// tier 1：至少 2 家、市佔 ≥ 50%；tier 2：至少 4 家、市佔 ≥ 70%（稱號前面加「全台」）。拿到就保留，給品牌點數
+export const DISTRICT_TITLES = { school: '學區王', station: '夜市王', office: '商辦王', site: '工地王', luxury: '豪宅區王', housing: '社區王', suburb: '公路王' };
+export const DISTRICT_TITLE_RULES = [null, { stores: 2, share: 0.5, bp: 5, prefix: '' }, { stores: 4, share: 0.7, bp: 10, prefix: '全台' }];
+// 對手撐不下去關門後，舊店面可以「收購接手」：含整套設備、留下部分老客人的口碑；幾週內有效
+export const BUYOUT_RULES = { weeks: 8, extra: 150000, rep: 62, max: 10 };
+
+// ---------- 集章冊（第 3 階段）：7 種客群＋7 種地段，各 3 章 ----------
+// 客群：累計接待人數（換算成整週）；地段：在這種地段經營的「店×週」數
+export const STAMP_RULES = {
+  type: [1000, 10000, 50000],
+  site: [1, 8, 24],
+  // 每個格子至少 1 章＝集滿；全部 3 章＝大師。各給一次稱號與品牌點數
+  rewards: [{ min: 1, title: '集章達人', bp: 10 }, { min: 3, title: '集章大師', bp: 25 }],
+};
+
+// ---------- 每週挑戰（第 3 階段）：照真實週次，同一週每個人拿到同一個 seed、同一塊地 ----------
+// 獨立的一局（不碰主存檔），玩 weeks 週，成績記在本地排行榜（另一個 localStorage key），只給裝飾點
+// tiers：銅／銀／金的門檻，是「這塊地每日人潮」的倍數（rev 是錢、served 是人數，rep 直接是分數）。
+// 校準：104 個週次 × 照預設配置、每週一鍵補貨不做調整 → 營收 中位數 484／p90 708／最高 854 倍；結帳 6.2／7.4／8.0 倍；口碑 69／75／79。
+// 銅＝放著不管大約一半拿得到、銀＝要稍微調整、金＝比放著不管的最好成績還高
+export const CHALLENGE_GOALS = {
+  rev:    { name: '單週營收王', text: '單週營業額越高越好', unit: '$', tiers: [480, 650, 820] },
+  served: { name: '來客破表',   text: '單週結帳人數越多越好', unit: '人', tiers: [6.2, 7.2, 8.1] },
+  rep:    { name: '口碑衝刺',   text: '最後一週店面口碑越高越好', unit: '分', tiers: [68, 75, 80] },
+};
+export const CHALLENGE_RULES = { weeks: 4, rewards: [5, 10, 20], boardMax: 10, keepWeeks: 12 };
+
+// ---------- 新手教學（第 3 階段）：阿福伯一步一步帶，可以跳過；每步給一點裝飾點 ----------
+export const TUTORIAL = [
+  { id: 'open',    title: '開店',   line: '先在地圖上點一塊地，看看阿福伯的評價，然後按「在這裡開總店」。', reward: 3 },
+  { id: 'fixture', title: '擺設備', line: '左邊工具列放收銀櫃台和貨架，不會擺就按「套用建議配置」。熱食台、咖啡機要貼著櫃台。', reward: 3 },
+  { id: 'staff',   title: '排班',   line: '到右邊「員工」錄取幾個人，早班、中班、大夜每一班都至少排一個。', reward: 3 },
+  { id: 'stock',   title: '進貨',   line: '到「進貨」按「🚚 一鍵補貨」，倉庫有貨才能上架。', reward: 3 },
+  { id: 'run',     title: '營業',   line: '準備好了！按下方「▶ 開始營業」，看客人進來買東西。', reward: 3 },
+  { id: 'report',  title: '看報表', line: '營業完打開「報表」，看看客人反應、缺貨、排隊的情形。', reward: 3 },
+  { id: 'price',   title: '調價',   line: '最後到「價格」調一個商品的售價。便宜客人多、貴一點毛利高，自己拿捏。', reward: 3 },
+];
+export const TUTORIAL_DONE_REWARD = 10;
+
+// ---------- 裝飾商店兌換（第 3 階段）：季節代幣換裝飾點（只能用來買外觀；沒有任何付費） ----------
+export const COIN_EXCHANGE = { snow: 3, lucky: 3 }; // 1 枚換幾點裝飾點

@@ -156,7 +156,36 @@ const FIXTURE_MODELS = {
       [0.3, 0.18, 0.03, '#7fe08a', -W / 4, 1.38, -0.1, { emissive: '#3a8a3a', emissiveIntensity: 0.6 }], [0.5, 0.05, 0.35, '#efe6d6', W / 4, 1.07, 0],
     ],
   },
+  // ---- 服務設施（沒有商品格） ----
+  atm: {
+    parts: ({ W, D, H, color }) => [
+      [W, H, D, color, 0, H / 2, -0.02], [W - 0.16, 0.3, 0.03, '#9fd6f5', 0, H - 0.55, D / 2 - 0.01, { emissive: '#4a9ad0', emissiveIntensity: 0.5 }],
+      [W - 0.2, 0.06, 0.18, '#d8d8d8', 0, H - 0.95, D / 2 + 0.05], [W, 0.16, D + 0.02, '#f2c12e', 0, H - 0.08, 0],
+      [0.25, 0.04, 0.03, '#222', 0, H - 1.15, D / 2 + 0.01],
+    ],
+  },
+  parcel: {
+    parts: ({ W, D, H, color }) => [
+      [W, H, D, color, 0, H / 2, -0.02],
+      ...[0, 1, 2, 3].flatMap(r => [-1, 0, 1].map(c => [W / 3 - 0.08, 0.36, 0.02, '#f6dca0', c * W / 3, 0.3 + r * 0.42, D / 2 - 0.01])),
+      [0.3, 0.22, 0.03, '#333', W / 3, 1.25, D / 2 + 0.01, { emissive: '#3a8a3a', emissiveIntensity: 0.4 }],
+    ],
+  },
+  seats: {
+    parts: ({ W, D, color }) => [
+      [W, 0.06, D * 0.45, WOOD, 0, 0.95, -D / 4], [0.06, 0.95, 0.06, '#5a4a3a', -W / 2 + 0.1, 0.47, -D / 4], [0.06, 0.95, 0.06, '#5a4a3a', W / 2 - 0.1, 0.47, -D / 4],
+      ...[-W / 3, 0, W / 3].flatMap(x => [[0.3, 0.05, 0.3, color, x, 0.62, D / 6], [0.05, 0.6, 0.05, '#777', x, 0.3, D / 6]]),
+    ],
+  },
+  copier: {
+    parts: ({ W, D, H, color }) => [
+      [W, H - 0.25, D, color, 0, (H - 0.25) / 2, 0], [W - 0.05, 0.22, D - 0.1, '#cfcfcf', 0, H - 0.12, -0.03],
+      [0.3, 0.15, 0.03, '#2a2a2a', W / 4, H - 0.05, D / 2 - 0.08, { emissive: '#3a6a9a', emissiveIntensity: 0.5 }], [W - 0.2, 0.04, 0.25, '#ffffff', 0, 0.6, D / 2 + 0.05],
+    ],
+  },
 };
+// 城市影響力圖層的顏色
+const INF_COLORS = { mine: '#4fc05a', rival: '#3a7ad8', both: '#e8a33a' };
 function fixtureModel(type) {
   const F = FIXTURES[type], def = FIXTURE_MODELS[type]; const g = new THREE.Group();
   const size = { W: F.w - 0.08, D: F.d - 0.12, H: F.h, color: F.color };
@@ -286,6 +315,8 @@ export class World {
   // ===== 城市 =====
   // 外觀設定（由 main.js 給）：sign＝招牌主色／副色、uniform＝制服色、winter＝現實 12 月的冬季氛圍（只是外觀）
   setLook(look) { this.look = { ...this.look, ...look }; }
+  // 城市影響力圖層：{ lotId: 'mine'|'rival'|'both'|null } 或 null（關掉）；下次 showCity 生效
+  setInfluence(cells) { this.influence = cells || null; }
   _sign() { return this.look?.sign || { main: '#3f8f4a', accent: '#f0731f' }; }
   showCity(s, selId) {
     const cid = s.cities?.current || HOME_CITY; const C = CITIES[cid];
@@ -340,6 +371,12 @@ export class World {
       } else {
         const post = box(0.06, 0.7, 0.06, matCache('#8a6a4a'), 0.8, 0.45, 0.9); g.add(post);
         const sign = box(0.55, 0.3, 0.04, matCache('#fff3c0'), 0.8, 0.85, 0.9); g.add(sign);
+      }
+      const inf = this.influence?.[l.id];
+      // 影響力：地塊四邊鋪一圈有顏色的邊框（浮在地塊上面，從斜上方的鏡頭也看得到）
+      if (inf) {
+        const M = matCache(INF_COLORS[inf], { emissive: INF_COLORS[inf], emissiveIntensity: 0.35 });
+        [[0, -1.3, 2.8, 0.2], [0, 1.3, 2.8, 0.2], [-1.3, 0, 0.2, 2.8], [1.3, 0, 0.2, 2.8]].forEach(([x, z, w, d]) => { const b = box(w, 0.05, d, M, x, 0.17, z); b.castShadow = false; g.add(b); });
       }
       if (l.id === selId) { const ring = new THREE.Mesh(new THREE.RingGeometry(1.55, 1.75, 40), SELECT_MAT); ring.rotation.x = -Math.PI / 2; ring.position.y = 0.2; g.add(ring); this.selRing = ring; }
       this.root.add(g);

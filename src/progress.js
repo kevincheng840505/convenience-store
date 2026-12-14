@@ -6,6 +6,10 @@ import {
 import { tagHomeLot, HOME_CITY } from './cities.js';
 import { storeLevel, brandLevel } from './levels.js';
 import { FEST, activeFestivals } from './festival.js';
+import { fillStamps, recordStamps, stampTitles } from './stamps.js';
+import { checkDistrictTitles, districtTitleList, pruneBuyouts } from './empire.js';
+import { snapshot } from './staffx.js';
+export { checkDistrictTitles } from './empire.js';
 
 const WEEK = 7; // 一天代表一週（跟 sim.js 一樣）
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -24,7 +28,7 @@ export const dayLabel = (d) => { const t = dayDate(d); return `${t.year}/${t.mon
 // ---------- 預設值 ----------
 export const blankQuests = () => ({ week: [], month: [], event: [], log: [], n: 0, last: null });
 export const blankEntry = () => ({ sold: 0, best: 0, out: 0, first: -1 });
-export const blankTotals = () => ({ rev: 0, weeks: 0, profitMonths: 0, rivalsClosed: 0, noOutWeeks: 0, questsDone: 0, questsFailed: 0, maxStores: 0 });
+export const blankTotals = () => ({ rev: 0, weeks: 0, profitMonths: 0, rivalsClosed: 0, noOutWeeks: 0, questsDone: 0, questsFailed: 0, maxStores: 0, questCash: 0 });
 export const blankCareer = (joined = -1) => ({ joined, weeks: 0, xp: 0, lv: 1 });
 export const blankLife = () => ({ rev: 0, weeks: 0 });
 export const DEPART_WHY = { quit: '離職', fired: '解雇', poached: '被挖角' };
@@ -69,6 +73,15 @@ export function fillPhase2(s) {
   if (s.decor) delete s.decor.placed;
   // 已經達到的等級當作看過了，讀舊檔不會一次跳一堆升級視窗
   if (s.decor && s.totals) s.levelSeen ??= { brand: brandLevel(s), stores: Object.fromEntries(s.stores.map(st => [st.id, storeLevel(st)])) };
+  return fillPhase3(s);
+}
+// 第 3 階段的欄位：店長、收購機會、集章冊細項、任務現金累計（v5 還沒發布，開發中存的 v5 檔也只補這些）
+export function fillPhase3(s) {
+  if (!Array.isArray(s.stores)) return s;
+  s.stores.forEach(st => { if (st.manager === undefined) st.manager = null; });
+  if (!Array.isArray(s.buyouts)) s.buyouts = [];
+  if (s.totals && !Number.isFinite(s.totals.questCash)) s.totals.questCash = 0;
+  if (s.stamps) fillStamps(s);
   return s;
 }
 
@@ -203,7 +216,7 @@ export function advanceQuests(s, m, day) {
   const ev = [];
   const settle = (q, ok) => {
     if (ok) {
-      s.cash += q.cash; s.decor.points += q.decor;
+      s.cash += q.cash; s.decor.points += q.decor; s.totals.questCash += q.cash;
       if (q.coins) s.seasonCoins[q.coin] = (s.seasonCoins[q.coin] || 0) + q.coins;
       if (q.rep) s.stores.forEach(st => { st.rep = clamp(st.rep + q.rep, 0, 100); });
       s.totals.questsDone++;
@@ -268,7 +281,7 @@ export function checkAchievements(s, day = s.day) {
   });
   return ev;
 }
-export const allTitles = (s) => [...ACHIEVEMENTS.filter(a => s.achievements[a.id] != null).map(a => a.title), ...catTitles(s)];
+export const allTitles = (s) => [...ACHIEVEMENTS.filter(a => s.achievements[a.id] != null).map(a => a.title), ...catTitles(s), ...districtTitleList(s), ...stampTitles(s)];
 
 // ---------- 每週結算（simulateDay 在日期往前推之前呼叫） ----------
 // info：{ Rs, sold, missed, shown, day }
@@ -284,18 +297,21 @@ export function recordWeek(s, { Rs, sold, missed, shown, day }) {
   if (fresh.length) ev.push(`📖 圖鑑新增 ${fresh.length} 項：${fresh.slice(0, 6).join('、')}${fresh.length > 6 ? '…' : ''}`);
   catTitles(s).filter(t => !before.has(t)).forEach(t => ev.push(`🏅 分類全部賣過，獲得稱號「${t}」`));
   ev.push(...advanceQuests(s, m, day));
+  ev.push(...recordStamps(s, Rs));
   return ev;
 }
 // 日期往前推、月底結算完之後：成就、補新任務
 export function afterAdvance(s, month) {
   if (month && month.profit > 0) s.totals.profitMonths++;
   const ev = checkAchievements(s, Math.max(0, s.day - 1));
+  if (month) ev.push(...checkDistrictTitles(s)); // 月底對手可能展店或關門，市佔會變
+  pruneBuyouts(s);
   ensureQuests(s);
   return ev;
 }
 
 // ---------- 員工生涯與離職名單 ----------
 export function recordDeparture(s, p, why) {
-  s.departed.unshift({ id: p.id, name: p.name, days: p.days, why, day: s.day });
+  s.departed.unshift({ id: p.id, name: p.name, days: p.days, why, day: s.day, ...snapshot(p) }); // 能力快照：離職後還能回看
   s.departed.length = Math.min(s.departed.length, DEPART_MAX);
 }

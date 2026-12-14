@@ -4,6 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>巷口便利王 3D</title>
+<meta name="theme-color" content="#3f8f4a">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
 <link rel="stylesheet" href="src/style.css">
 <script type="importmap">{ "imports": { "three": "./vendor/three.module.min.js" } }</script>
 </head>
@@ -19,5 +23,24 @@
 </div>
 <div id="modal"></div>
 <script type="module" src="src/main.js"></script>
+<script>
+try {
+  if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
+    var hadController = !!navigator.serviceWorker.controller, reloaded = false;
+    navigator.serviceWorker.addEventListener('controllerchange', function () {
+      if (!hadController || reloaded) return;
+      reloaded = true; location.reload();
+    });
+    navigator.serviceWorker.register('sw.js').then(function (reg) {
+      function ask(w) { if (w && navigator.serviceWorker.controller) w.postMessage('SKIP_WAITING'); }
+      ask(reg.waiting);
+      reg.addEventListener('updatefound', function () {
+        var w = reg.installing;
+        if (w) w.addEventListener('statechange', function () { if (w.state === 'installed') ask(w); });
+      });
+    }).catch(function () {});
+  }
+} catch (e) {}
+</script>
 </body>
 </html>
