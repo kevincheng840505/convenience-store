@@ -371,7 +371,7 @@ export const CHALLENGE_RULES = { weeks: 4, rewards: [5, 10, 20], boardMax: 10, k
 
 // ---------- 新手教學（第 3 階段）：阿福伯一步一步帶，可以跳過；每步給一點裝飾點 ----------
 export const TUTORIAL = [
-  { id: 'open',    title: '開店',   line: '先在地圖上點一塊地，看看阿福伯的評價，然後按「在這裡開總店」。', reward: 3 },
+  { id: 'open',    title: '開店',   line: '這是真實的台北街道。拖曳、縮放找地方，點一條街邊的位置，看看阿福伯的評價，然後按「在這裡開總店」。', reward: 3 },
   { id: 'fixture', title: '擺設備', line: '左邊工具列放收銀櫃台和貨架，不會擺就按「套用建議配置」。熱食台、咖啡機要貼著櫃台。', reward: 3 },
   { id: 'staff',   title: '排班',   line: '到右邊「員工」錄取幾個人，早班、中班、大夜每一班都至少排一個。', reward: 3 },
   { id: 'stock',   title: '進貨',   line: '到「進貨」按「🚚 一鍵補貨」，倉庫有貨才能上架。', reward: 3 },

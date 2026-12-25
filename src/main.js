@@ -3,8 +3,10 @@ import * as G from './sim.js';
 import { CUSTOMER_TYPES, PRODUCTS, PROD, FIXTURES, CAT_NAMES, DISTRICTS, TRAITS, SHIFTS, MIN_WAGE, WEATHER, DIFFICULTY, RIVAL_NAME, TIER_MULT, ACHIEVEMENTS, QUEST_TEMPLATES,
   COINS, DECOR, DECOR_RULES, SIGN_COLORS, UNIFORMS, LEVEL_BONUS,
   SERVICES, SERVICE_RULES, SPECIALTIES, JOB_ADS, MANAGER_RULES, RETIRE_WEEKS, DISTRICT_TITLES, DISTRICT_TITLE_RULES, STAMP_RULES, CHALLENGE_GOALS, CHALLENGE_RULES, TUTORIAL, COIN_EXCHANGE, BUYOUT_RULES } from './data.js';
-import { CITIES, CITY_IDS, HOME_CITY, TAIWAN_OUTLINE, UNLOCK_RESERVE, overviewXY } from './cities.js';
+import { ATTRIBUTION } from './tiles.js';
+import { CITIES, CITY_IDS, HOME_CITY, landmarksOf, TAIWAN_OUTLINE, UNLOCK_RESERVE, overviewXY } from './cities.js';
 import { World, heatFromReplay } from './render3d.js';
+import { nearbyLots } from './geo.js';
 import { serialize, parseSave, loadSave, corruptKeys } from './save.js';
 import * as M from './meta.js';
 import * as SL from './slots.js';
@@ -13,7 +15,7 @@ import * as CH from './challenge.js';
 const QUALITY = 'xiangkou-3d-quality';
 let S = null;
 const ui = { view: 'city', sel: 0, lot: null, tab: 'fixture', tool: null, fix: null, running: false, speed: 1, heat: false, diff: 'mom', replays: {}, sheet: false, mobile: false, bannerOff: -1,
-  slot: 0, main: null, influence: false, bookTab: 'goods', staffView: 'team' };
+  slot: 0, main: null, spot: null, simpleMap: false, mapState: null, influence: false, bookTab: 'goods', staffView: 'team' };
 const $ = (q) => document.querySelector(q);
 const esc = (t) => String(t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = (n) => (n < 0 ? '-$' : '$') + G.fmt(Math.abs(n));
@@ -76,7 +78,7 @@ const MQ = matchMedia('(max-width: 760px), (max-height: 520px)');
 const TOUCH = matchMedia('(pointer: coarse)').matches;
 ui.mobile = MQ.matches;
 function layout() {
-  document.body.classList.toggle('mobile', ui.mobile);
+  document.body.classList.toggle('mobile', ui.mobile); document.body.classList.toggle('in-city', ui.view === 'city' && !!S);
   document.body.classList.toggle('sheet-open', !ui.mobile || ui.sheet);
   const stage = $('#stage'); stage.style.top = $('#hdr').offsetHeight + 'px';
   document.body.classList.toggle('land', ui.mobile && stage.clientWidth > stage.clientHeight);
@@ -93,6 +95,7 @@ function layout() {
     if (tall && !wide) { if (cx < R.width / 2) I.l = Math.max(I.l, r.right - R.left); else I.r = Math.max(I.r, R.right - r.left); }
     else if (wide && !tall) { if (cy < R.height / 2) I.t = Math.max(I.t, r.bottom - R.top); else I.b = Math.max(I.b, R.bottom - r.top); }
   });
+  const bn = $('#banner'); if ($('#mapbar')) $('#mapbar').style.top = (bn && !bn.classList.contains('hidden') && bn.offsetHeight ? bn.offsetTop + bn.offsetHeight + 6 : 8) + 'px';
   W3.setInsets(I);
 }
 MQ.addEventListener('change', () => { ui.mobile = MQ.matches; if (S) refresh(); else layout(); });
@@ -105,8 +108,21 @@ function initWorld() {
   try { W3.setQuality(localStorage.getItem(QUALITY) === 'low' ? 'low' : 'high'); } catch (e) { W3.setQuality('high'); }
   $('#loading').remove();
   W3.handlers.lot = (id) => {
-    ui.lot = id; ui.sheet = true; showCity();
-    const l = G.lotById(S, id); if (ui.mobile && l) W3.focus(l.x * 3.2, l.y * 3.2);
+    ui.lot = id; ui.spot = null; ui.sheet = true; showCity();
+    const l = G.lotById(S, id); if (ui.mobile && l && ui.simpleMap) W3.focus(l.x * 3.2, l.y * 3.2);
+  };
+  // 真實地圖：點街上任何一點 → 算出那裡的地段；拉太遠時先飛近
+  W3.handlers.spot = async (x, z) => {
+    const map = W3.map; if (ui.running) return;
+    if (map.isFar()) { W3.flyTo(x, z, 110); return toast('🔍 靠近一點再選位置'); }
+    const turn = ui.spotTurn = (ui.spotTurn || 0) + 1; const r = await map.spot(x, z);
+    if (turn !== ui.spotTurn || W3.map !== map || ui.view !== 'city' || ui.simpleMap) return;
+    if (r.err) { toast('⚠️ ' + r.err); return; }
+    ui.spot = { ...r, map }; ui.lot = null; ui.sheet = true; showCity(); W3.flyTo(r.at.x, r.at.z);
+  };
+  W3.handlers.mapStatus = (st) => {
+    const was = ui.mapState; ui.mapState = st; renderMapBar();
+    if (st.bad && !st.any && !st.busy && !(was?.bad && !was.any)) toast('⚠️ 真實地圖載入失敗，可以重試或先用簡易地圖');
   };
   W3.handlers.preview = () => renderTools();
   W3.handlers.validate = (tool) => G.canPlace(store(), tool.type, tool.x, tool.z, tool.rot, tool.kind === 'move' ? tool.fid : undefined);
@@ -130,11 +146,30 @@ function initWorld() {
   });
 }
 function setTool(t) { ui.tool = t; W3.setTool(t); }
-function showCity() { ui.view = 'city'; setTool(null); refresh(); applyLook(); W3.setInfluence(ui.influence ? G.influence(S, S.cities.current).cells : null); W3.showCity(S, ui.lot); }
+function showCity() { ui.view = 'city'; setTool(null); refresh(); applyLook(); 
+  if (ui.spot && ui.spot.lot.city !== S.cities.current) ui.spot = null;
+  if (ui.simpleMap) { ui.spot = null; W3.setInfluence(ui.influence ? G.influence(S, S.cities.current).cells : null); W3.showCity(S, ui.lot); } else W3.showMap(S, { ghost: ui.spot?.lot, areas: ui.influence });
+  renderMapBar(); layout();
+}
+// 地圖角落的控制列：載入狀態、縮放、切換真實／簡易地圖、資料來源（授權規定要標示）
+function renderMapBar() {
+  let el = $('#mapbar'); if (!el) { el = document.createElement('div'); el.id = 'mapbar'; $('#stage').appendChild(el); }
+  el.classList.toggle('hidden', !S || ui.view !== 'city'); if (!S || ui.view !== 'city') return;
+  const st = ui.mapState || {}; const real = !ui.simpleMap;
+  el.innerHTML = `<div class="mapbtns">${real ? '<button class="small" id="zin" aria-label="拉近">＋</button><button class="small" id="zout" aria-label="拉遠">－</button><button class="small" id="zall">全市</button>' : ''}<button class="small" id="mapmode">${real ? '簡易地圖' : '真實地圖'}</button></div>
+    ${real && st.busy ? '<div class="mapst">🛰️ 載入街道中…</div>' : ''}${real && st.bad && !st.busy ? '<div class="mapst bad">⚠️ 有些街道載不到 <button class="small" id="mapretry">重試</button></div>' : ''}
+    ${real ? `<div class="attrib">${ATTRIBUTION}</div>` : ''}`;
+  $('#mapmode').onclick = () => { if (ui.running) return; ui.simpleMap = !ui.simpleMap; ui.lot = null; ui.spot = null; showCity(); };
+  if (!real) return;
+  const zoom = (k) => { const t = W3.controls.target; W3.flyTo(t.x, t.z, Math.max(12, Math.min(2100, W3.map.dist() * k))); };
+  $('#zin').onclick = () => zoom(0.55); $('#zout').onclick = () => zoom(1.8);
+  $('#zall').onclick = () => { const [x, z] = W3.map.P.toWorld(CITIES[S.cities.current].lat, CITIES[S.cities.current].lng); W3.flyTo(x, z, 1500); };
+  if ($('#mapretry')) $('#mapretry').onclick = () => { W3.map.tiles.forEach(t => { if (t.err) t.err = -1e9; }); W3.map.update(); };
+}
 function showStore() {
   if (!S.stores.length) return showCity();
   if (ui.view !== 'store') ui.sheet = false;
-  ui.view = 'store'; W3.selected = ui.fix; refresh(); applyLook(); W3.showStore(S, store()); redrawStore();
+  ui.view = 'store'; renderMapBar(); W3.selected = ui.fix; refresh(); applyLook(); W3.showStore(S, store()); redrawStore();
   const team = store().schedule[0].map(id => S.staff.find(p => p.id === id)).filter(Boolean);
   W3.placeStaff(team.map(p => ({ name: p.name, look: p.look })));
   refresh();
@@ -165,7 +200,7 @@ function title() {
     const brand = $('#brand').value.trim() || '晴天便利';
     if (has && await modal('開新遊戲', `槽 ${ui.slot + 1} 現在是「${esc(has.brand)}」（${G.dateText(has)}），開新遊戲會蓋掉它。<br><span class="hint">要保留的話先按「複製到…」存到別的槽；最近 3 次營業的自動備份也還在。</span>`, [{ t: '取消' }, { t: '蓋掉並開新遊戲', primary: true }]) !== 1) return title();
     G.seed((Date.now() ^ (Math.random() * 2 ** 31)) >>> 0);
-    S = G.newGame(brand, ui.diff); ui.sel = 0; ui.lot = null; ui.replays = {};
+    S = G.newGame(brand, ui.diff); ui.sel = 0; ui.lot = null; ui.spot = null; ui.replays = {};
     $('#modal').classList.remove('show'); save(); showCity();
     modal('阿福伯', `<p>少年仔，我是在<b>台北</b>住了四十年的<b>阿福伯</b>。</p><p>先在台北站穩腳步，品牌做大了再進軍新北、桃園、台中、台南、高雄。</p><p>先在地圖上<b>點一塊地</b>，我幫你看看那裡是什麼樣的客人。工地旁、學區、商辦區、高級住宅區、郊區……客人完全不一樣喔！</p><p class="hint">藍色招牌的是${RIVAL_NAME}，別開在它隔壁。</p>`).then(seasonNotice);
   };
@@ -206,7 +241,7 @@ function bindSlots() {
     const e = SL.restoreBackup(localStorage, +b.dataset.bakrestore, ui.slot); toast(e ? '⚠️ ' + e : '已從備份還原'); title();
   });
 }
-function resume(state) { S = state; G.ensureQuests(S); $('#modal').classList.remove('show'); ui.sel = 0; ui.lot = null; ui.fix = null; ui.replays = {}; S.stores.length ? showStore() : showCity(); seasonNotice(); }
+function resume(state) { S = state; G.ensureQuests(S); $('#modal').classList.remove('show'); ui.sel = 0; ui.lot = null; ui.spot = null; ui.fix = null; ui.replays = {}; S.stores.length ? showStore() : showCity(); seasonNotice(); }
 async function importSave(file, overwrite) {
   let r; try { r = parseSave(await file.text()); } catch (e) { r = { ok: false, error: '檔案讀不出來' }; }
   if (!r.ok) { toast('⚠️ 匯入失敗：' + r.error); return; } // 匯入失敗不影響原本的進度
@@ -307,7 +342,7 @@ function renderSide() {
   const el = $('#side');
   const grip = `<button class="grip" id="sheetToggle" aria-expanded="${ui.sheet}">${ui.sheet ? '▾ 收起' : '▴ 展開'}</button>`;
   if (ui.view === 'city') {
-    el.innerHTML = `<div class="tabs citybar"><span class="tabname">${ui.lot ? '📍 地段資訊' : `🗺️ ${CITIES[S.cities.current].name}`}</span>${grip}</div><div class="body">${cityPanel()}</div>`;
+    el.innerHTML = `<div class="tabs citybar"><span class="tabname">${ui.lot || ui.spot ? '📍 地段資訊' : `🗺️ ${CITIES[S.cities.current].name}`}</span>${grip}</div><div class="body">${cityPanel()}</div>`;
     bindCity(); bindGrip(); return;
   }
   const tabs = [['fixture', '陳列'], ['stock', '進貨'], ['price', '價格'], ['staff', '員工'], ['report', '報表'], ['quest', '任務'], ['look', '店面'], ['book', '圖鑑']];
@@ -346,12 +381,13 @@ function lotAction(l, cost) {
     <button class="green" id="buyout" ${S.cash < b.price ? 'disabled' : ''}>收購接手（${money(b.price)}）</button></div>` : '';
   return buy + `<button class="primary" id="open">在這裡開${S.stores.length ? '分店' : '總店'}（${money(cost)}）</button><div class="hint">費用＝裝潢 ${G.fmt(250000)}＋兩個月押金。店是空的，要自己擺貨架和櫃台。</div>`;
 }
-function lotCard(l) {
+function lotCard(l, why = null) {
   const r = G.lotReport(S, l); const D = r.D;
   const C = CITIES[l.city] || CITIES[HOME_CITY];
   return `<div class="box"><h3>${D.icon} ${esc(l.name)}</h3><div class="hint">📍 ${C.name}${esc(l.area || '')}${l.area && !/區$/.test(l.area) ? '區' : ''}${l.landmark ? `・${esc(l.landmark)}旁（人潮多一點、租金也貴一點）` : ''}</div>
     <div class="kv"><div>地段</div><div>${D.name}</div><div>每日人潮</div><div>約 ${G.fmt(l.traffic)} 人</div><div>月租</div><div>${money(l.rent)}</div><div>店面大小</div><div>${l.w} × ${l.d} 格</div>
     <div>阿福伯評價</div><div class="stars">${stars(r.stars)}</div></div>
+    ${why ? `<h4>周邊環境</h4><ul class="why">${why.map(w => `<li>${esc(w)}</li>`).join('')}</ul>` : ''}
     <h4>客群組成</h4>${mixBar(D.mix)}${peakChart(D)}
     <p>💬 阿福伯：「${r.line}${D.desc}」</p>${r.warn.length ? `<p class="neg">⚠ ${r.warn.join('；')}</p>` : ''}
     ${lotAction(l, r.cost)}
@@ -363,7 +399,11 @@ function rivalList() {
 }
 function cityPanel() {
   const l = ui.lot && G.lotById(S, ui.lot);
-  const intro = cityHead() + `<p class="hint">點地圖上的地塊看看。每塊地標了真實的行政區，📍是地標；每種地段的客人組成、尖峰時段和想買的東西都不一樣。</p>`;
+  if (!ui.simpleMap && ui.spot) return lotCard(ui.spot.lot, ui.spot.why) + rivalList() + cityHead();
+  if (!ui.simpleMap && l) return lotCard(l) + rivalList() + cityHead();
+  const intro = cityHead() + (ui.simpleMap ? `<p class="hint">點地圖上的地塊看看。每塊地標了真實的行政區，📍是地標；每種地段的客人組成、尖峰時段和想買的東西都不一樣。</p>`
+    : `<p><b>👆 這是真實的${CITIES[S.cities.current].name}街道，點任何一條街邊就能蓋店。</b></p><p class="hint">地段、人潮、租金照那裡真正的環境算：附近的車站、學校、大樓、商店和已經有的超商。單指（左鍵）拖曳移動，雙指（右鍵）旋轉。</p>
+    <h4>帶我去</h4><div class="row goto">${landmarksOf(S.cities.current).map((m, i) => `<button class="small" data-mark="${i}">${esc(m.name)}</button>`).join('')}</div>`);
   return intro + (l ? lotCard(l) + rivalList() : districtList());
 }
 // 目前城市的資訊、切換按鈕
@@ -385,7 +425,9 @@ function bindCity() {
   const o = $('#open');
   if (o) o.onclick = async () => {
     const first = !S.stores.length;
-    const err = G.openStore(S, ui.lot); if (err) return act(err);
+    let err;
+    if (ui.spot) { const { lot, maps, map } = ui.spot; err = G.openStoreAt(S, lot, nearbyLots(maps, map.P, lot)); if (!err) { ui.lot = lot.id; ui.spot = null; } } else err = G.openStore(S, ui.lot);
+    if (err) return act(err);
     ui.sel = S.stores.length - 1; ui.fix = null; ui.tab = 'fixture'; save(); showStore();
     await modal(first ? '開店囉！' : '分店開張', `<p>現在是空店面。接下來：</p><ol>
       <li>左邊工具列放<b>收銀櫃台</b>和各種貨架，或按「套用建議配置」。<b>熱食台和咖啡機要緊貼櫃台</b>。</li>
@@ -395,6 +437,7 @@ function bindCity() {
       <li>按下方 <b>▶ 開始營業</b>。</li></ol>`);
   };
   document.querySelectorAll('[data-go]').forEach(b => b.onclick = () => { ui.sel = +b.dataset.go; showStore(); });
+  document.querySelectorAll('[data-mark]').forEach(b => b.onclick = () => { const m = landmarksOf(S.cities.current)[+b.dataset.mark]; if (ui.mobile) { ui.sheet = false; refresh(); } W3.flyTo(...W3.map.P.toWorld(m.lat, m.lng), 80); });
   if ($('#overview')) $('#overview').onclick = overviewModal;
   if ($('#buyout')) $('#buyout').onclick = async () => {
     const b = G.buyoutFor(S, ui.lot); if (!b) return;
@@ -405,7 +448,7 @@ function bindCity() {
   if ($('#infl')) $('#infl').onclick = () => { ui.influence = !ui.influence; showCity(); };
   document.querySelectorAll('[data-city]').forEach(b => b.onclick = () => goCity(b.dataset.city));
 }
-function goCity(cid) { const e = G.switchCity(S, cid); if (e) return toast('⚠️ ' + e); ui.lot = null; save(); showCity(); }
+function goCity(cid) { const e = G.switchCity(S, cid); if (e) return toast('⚠️ ' + e); ui.lot = null; ui.spot = null; save(); showCity(); }
 
 // ---------- 台灣概覽：六都的南北相對位置、解鎖條件、每城店數 ----------
 // 標籤位置：台北／新北／桃園擠在北部，各自往不同方向放
@@ -436,7 +479,7 @@ function overviewModal() {
   $('#modal').querySelectorAll('[data-unlock]').forEach(b => b.onclick = () => {
     const cid = b.dataset.unlock; const e = G.unlockCity(S, cid); close();
     if (e) return toast('⚠️ ' + e);
-    ui.lot = null; save(); showCity(); toast(`🗺️ 進軍${CITIES[cid].name}！`);
+    ui.lot = null; ui.spot = null; save(); showCity(); toast(`🗺️ 進軍${CITIES[cid].name}！`);
   });
 }
 
@@ -857,14 +900,14 @@ function challengeModal() {
 }
 function startChallenge(state) {
   save(); ui.main = S; S = state; save();
-  ui.sel = 0; ui.lot = null; ui.fix = null; ui.replays = {}; ui.tab = 'fixture';
+  ui.sel = 0; ui.lot = null; ui.spot = null; ui.fix = null; ui.replays = {}; ui.tab = 'fixture';
   showStore(); toast('🏁 挑戰開始！主存檔已經存好了');
 }
 // 先回主存檔（挑戰進度留在 CH_KEY，可以繼續）
 function leaveChallenge() {
   if (!ui.main) return;
   save(); S = ui.main; ui.main = null; reseed();
-  ui.sel = 0; ui.lot = null; ui.fix = null; ui.replays = {};
+  ui.sel = 0; ui.lot = null; ui.spot = null; ui.fix = null; ui.replays = {};
   S.stores.length ? showStore() : showCity(); toast('回到主存檔');
 }
 async function finishChallenge() {
@@ -873,7 +916,7 @@ async function finishChallenge() {
   if (r.decor) { META.decor += r.decor; metaSave(); }
   try { localStorage.removeItem(CH.CH_KEY); } catch (e) { /* 忽略 */ }
   const main = ui.main; S = main; ui.main = null; reseed();
-  ui.sel = 0; ui.lot = null; ui.fix = null; ui.replays = {};
+  ui.sel = 0; ui.lot = null; ui.spot = null; ui.fix = null; ui.replays = {};
   if (S) { S.stores.length ? showStore() : showCity(); } else title();
   await modal('🏁 挑戰結算', `<p>${CHALLENGE_GOALS[C.goal].name}：<b style="font-size:20px">${chScore(C.goal, r.score)}</b> ${['', '🥉 銅牌', '🥈 銀牌', '🥇 金牌'][r.tier]}</p>
     <p>${r.best ? '🎉 本週新紀錄！' : ''}本機排行第 ${r.rank} 名。${r.decor ? `裝飾點 +${r.decor}（已存進簽到的裝飾點，跨存檔都能用）` : '這週這個等級的獎勵已經領過了。'}</p>
@@ -968,7 +1011,7 @@ function openingWarnings() {
 }
 function renderBottom() {
   const el = $('#bottom');
-  if (!S.stores.length) { el.innerHTML = `<div class="info">👆 先在城市地圖上選一塊地開店。</div>`; return; }
+  if (!S.stores.length) { el.innerHTML = `<div class="info">👆 在地圖上找一條街，點一下就能蓋店。</div>`; return; }
   const warns = openingWarnings();
   el.innerHTML = `<div class="clock" id="clock">06:00</div>
     <button class="primary go" id="go" ${ui.running || S.gameOver ? 'disabled' : ''}>${ui.running ? '營業中…' : '▶ 開始營業'}</button>

@@ -19,6 +19,7 @@ export const WATER = '~', OTHER = '#';
 export const CITIES = {
   tpe: {
     name: '台北市', short: '台北', lat: 25.04, lng: 121.54, rentMul: 1, trafficMul: 1, boost: null,
+    start: { lat: 25.0418, lng: 121.5435 }, // 開場鏡頭：忠孝復興、大安一帶
     unlock: null, feature: '首都：商辦、夜市、捷運站密集，租金最貴、人潮也最多。',
     roads: ['中山北路', '忠孝東路', '信義路', '仁愛路', '民生東路', '南京東路', '承德路', '羅斯福路'],
     areas: { a: '北投', b: '士林', c: '內湖', d: '大同', e: '中山', f: '松山', g: '南港', h: '萬華', i: '中正', j: '大安', k: '信義', l: '文山' },
@@ -189,4 +190,32 @@ export const TAIWAN_OUTLINE = [
 export function overviewXY(lng, lat, w = 200, h = 300) {
   const x0 = 119.95, x1 = 122.1, y0 = 25.45, y1 = 21.8;
   return [Math.round((lng - x0) / (x1 - x0) * w * 10) / 10, Math.round((y0 - lat) / (y0 - y1) * h * 10) / 10];
+}
+
+// ---------- 真實地圖上的位置 ----------
+// 格子 → 經緯度：用這個城市的地標（格子座標＋真實經緯度）做最小平方的仿射近似，再往最近的地標靠一半（店開在市區，不要落在山上）
+const GRID_FIT = {};
+function gridFit(cid) {
+  if (GRID_FIT[cid]) return GRID_FIT[cid];
+  const L = landmarksOf(cid); const n = L.length; const avg = (f) => L.reduce((a, l) => a + f(l), 0) / n;
+  const mx = avg(l => l.x), my = avg(l => l.y); let xx = 0, xy = 0, yy = 0;
+  L.forEach(l => { xx += (l.x - mx) ** 2; xy += (l.x - mx) * (l.y - my); yy += (l.y - my) ** 2; });
+  const det = xx * yy - xy * xy;
+  const fit = (f) => { const m = avg(f); let a = 0, b = 0; L.forEach(l => { a += (l.x - mx) * (f(l) - m); b += (l.y - my) * (f(l) - m); }); const p = (a * yy - b * xy) / det, q = (b * xx - a * xy) / det; return (x, y) => m + p * (x - mx) + q * (y - my); };
+  return GRID_FIT[cid] = { L, lat: fit(l => l.lat), lng: fit(l => l.lng) };
+}
+export function lotGeo(l) {
+  if (l.real) return { lat: l.lat, lng: l.lng };
+  const F = gridFit(l.city || HOME_CITY); const on = F.L.find(m => m.x === l.x && m.y === l.y); if (on) return { lat: on.lat, lng: on.lng };
+  const d2 = (m) => (m.x - l.x) ** 2 + (m.y - l.y) ** 2; const m = F.L.reduce((a, b) => d2(b) < d2(a) ? b : a);
+  return { lat: (F.lat(l.x, l.y) + m.lat) / 2, lng: (F.lng(l.x, l.y) + m.lng) / 2 };
+}
+// 兩塊地的距離，單位是「商圈」：<= 1 會互搶客人。不同城市永遠不算相鄰。
+// 真實地圖上選的地用實際距離（一個商圈 300 公尺）；兩塊都是舊的格子地塊時照舊用格子距離
+export const TRADE_AREA = 300;
+export function lotDist(a, b) {
+  if ((a.city || HOME_CITY) !== (b.city || HOME_CITY)) return Infinity;
+  if (!a.real && !b.real) return Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
+  const p = lotGeo(a), q = lotGeo(b); const c = Math.cos((p.lat + q.lat) / 2 * Math.PI / 180);
+  return Math.hypot((p.lng - q.lng) * c * 111320, (p.lat - q.lat) * 111320) / TRADE_AREA;
 }

@@ -112,6 +112,21 @@ header > * { flex-shrink: 0; }
 #side .tabs.citybar { display: none; }
 #tools .toolbar { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin-top: 6px; }
 
+/* ===== 真實地圖的控制列 ===== */
+#mapbar { position: absolute; left: 8px; top: 8px; z-index: 4; display: flex; flex-direction: column; gap: 5px; align-items: flex-start; max-width: 62%; pointer-events: none; }
+#mapbar.hidden { display: none; }
+#mapbar button, #mapbar a { pointer-events: auto; }
+#mapbar .mapbtns { display: flex; flex-wrap: wrap; gap: 4px; }
+#mapbar .mapbtns button { min-width: 34px; min-height: 32px; }
+#mapbar .mapst { background: rgba(43,33,24,.82); color: #ffe8b0; border-radius: 7px; padding: 3px 9px; font-size: 13px; }
+#mapbar .attrib { background: rgba(255,255,255,.78); color: #444; border-radius: 5px; padding: 1px 6px; font-size: 10px; line-height: 1.5; }
+#mapbar .attrib a { color: #333; }
+.row.goto { display: flex; flex-wrap: wrap; gap: 4px; }
+/* 手機看地圖時把節慶橫幅和教學框收起來，留空間給地圖（底下的提示列還在） */
+body.mobile.in-city #banner, body.mobile.in-city #guide { display: none; }
+body.mobile.land.in-city.sheet-open #mapbar { max-width: 48%; }
+ul.why { margin: 4px 0; padding-left: 4px; list-style: none; } ul.why li { padding: 1px 0; font-size: 13px; }
+
 /* ===== 手機 ===== */
 body.mobile { height: 100dvh; }
 body.mobile header { height: auto; min-height: 38px; flex-wrap: wrap; gap: 4px 6px; padding: 4px 6px; border-bottom-width: 3px; }

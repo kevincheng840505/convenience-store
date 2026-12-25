@@ -2,8 +2,9 @@
 import * as THREE from 'three';
 import { OrbitControls } from '../vendor/OrbitControls.js';
 import { FIXTURES, PROD, DISTRICTS, CUSTOMER_TYPES, DECOR } from './data.js';
-import { CITIES, HOME_CITY, GRID_W, GRID_H, WATER, OTHER, landmarksOf, areaCenters, lotIdOf } from './cities.js';
+import { CITIES, HOME_CITY, GRID_W, GRID_H, WATER, OTHER, landmarksOf, areaCenters, lotIdOf, lotGeo } from './cities.js';
 import { DIRS, fixtureSize, accessCells } from './grid.js';
+import { CityMap } from './citymap3d.js';
 
 const TAU = Math.PI * 2;
 // 標了 shared 的材質／幾何／貼圖是整場共用的，清場時不能 dispose
@@ -251,7 +252,8 @@ export class World {
     const ro = new ResizeObserver(() => this.resize()); ro.observe(canvas.parentElement);
     this.resize();
     this._bindPointer();
-    this.controls.addEventListener('change', () => this.wake(false));
+    this.controls.addEventListener('change', () => { if (this.mode === 'map') this.map.onCamera(); this.wake(false); });
+    this._mapControls(false);
     canvas.addEventListener('webglcontextrestored', () => this.wake());
     this.wake();
   }
@@ -263,7 +265,7 @@ export class World {
   // 畫質：low＝不畫陰影、不開冷藏櫃燈光、解析度 1 倍
   setQuality(q) {
     this.quality = q; lowQuality = q === 'low';
-    this.sun.castShadow = !lowQuality;
+    this.sun.castShadow = !lowQuality && this.mode !== 'map';
     if (lowQuality && this.sun.shadow.map) { this.sun.shadow.map.dispose(); this.sun.shadow.map = null; }
     this.scene.traverse(o => { if (o.isPointLight) o.visible = !lowQuality; });
     this.renderer.setPixelRatio(lowQuality ? 1 : Math.min(2, window.devicePixelRatio || 1));
@@ -278,7 +280,8 @@ export class World {
     if (sx || sy) this.camera.setViewOffset(w, h, sx, sy, w, h); else this.camera.clearViewOffset();
     this.camera.updateProjectionMatrix();
     const key = `${w}x${h}`;
-    if (this._size && this._size !== key && this.camBase) this._frame3d();
+    if (this._size && this._size !== key && this.camBase && this.mode !== 'map') this._frame3d();
+    if (this.mode === 'map') this.map.onCamera();
     this._size = key; this.wake(); // setSize 會清空畫布
   }
   // 把鏡頭平移到某一點（手機上選地塊時，讓那塊地留在抽屜上方看得到的地方）
@@ -286,7 +289,13 @@ export class World {
     const d = new THREE.Vector3(x, 0, z).sub(this.controls.target);
     this.controls.target.add(d); this.camera.position.add(d); this.controls.update();
   }
-  setInsets(i) { this.insets = i; this.resize(); }
+  // 地圖模式：單指（左鍵）平移、雙指縮放加旋轉、右鍵旋轉；其他場景照舊單指旋轉
+  _mapControls(on) {
+    const c = this.controls; c.mouseButtons = on ? { LEFT: THREE.MOUSE.PAN, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.ROTATE } : { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN };
+    c.touches = on ? { ONE: THREE.TOUCH.PAN, TWO: THREE.TOUCH.DOLLY_ROTATE } : { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
+    c.zoomToCursor = on; c.maxPolarAngle = on ? 1.4 : 1.25; c.minPolarAngle = on ? 0.05 : 0.35;
+  }
+  setInsets(i) { const o = this.insets; if (o && ['l', 'r', 't', 'b'].every(k => o[k] === i[k])) return; this.insets = i; this.resize(); }
   setPanels(left, right) { this.setInsets({ l: left, r: right, t: 0, b: 0 }); }
   // 依可視區的大小調整鏡頭距離：手機直向時畫面窄，要拉遠才看得到整間店
   _fitScale() {
@@ -304,8 +313,53 @@ export class World {
     this.camBase = { target: target.clone(), offset: pos.clone().sub(target), minD, maxD }; this._frame3d();
   }
   clear() {
+    if (this.mode === 'map') this._leaveMap();
     this.scene.remove(this.root); disposeTree(this.root);
     this.root = new THREE.Group(); this.scene.add(this.root); this.ghost = null; this.agents = null; this.anim = null; this.wake();
+  }
+  // ===== 真實城市地圖 =====
+  // ghost：正在看的地塊（還沒開店）；areas：畫出每家店 300 公尺的商圈。地圖物件會留著，進店裡再回來不用重新載入
+  showMap(s, { ghost = null, areas = false } = {}) {
+    const cid = s.cities?.current || HOME_CITY; const fresh = this.mode !== 'map' || this.map?.cid !== cid;
+    if (fresh) {
+      const back = this.map?.cid === cid ? this.mapCam : null; this.clear(); this.state = s;
+      if (this.map && this.map.cid !== cid) { this.map.dispose(); this.map = null; }
+      this.map ||= new CityMap(this, cid); this.mode = 'map'; this.scene.add(this.map.group); this._mapControls(true);
+      const sky = this.look?.winter ? '#d3e2ee' : '#c4e2f2'; this.scene.background = new THREE.Color(sky); this.scene.fog = new THREE.Fog(sky, 200, 2000);
+      this.sun.castShadow = false; this.sun.position.set(300, 700, 400); this.sun.target.position.set(0, 0, 0); this.sun.intensity = 2.0; this.hemi.intensity = 1.7;
+      this.controls.minDistance = 9; this.controls.maxDistance = 2200;
+      if (back) { this.controls.target.copy(back.t); this.camera.position.copy(back.p); this.controls.update(); }
+      else {
+        const st = s.stores.map(o => s.lots.find(l => l.id === o.lotId)).filter(l => (l.city || HOME_CITY) === cid).pop(); const c = CITIES[cid].start || CITIES[cid];
+        const g = st ? lotGeo(st) : { lat: c.lat, lng: c.lng }; this._lookAt(...this.map.P.toWorld(g.lat, g.lng), 95);
+      }
+      this.map.onCamera();
+    }
+    this.state = s; const sc = this._sign(); const at = (id) => s.lots.find(l => l.id === id); const here = (l) => l && (l.city || HOME_CITY) === cid;
+    const sites = [];
+    s.stores.forEach(st => { const l = at(st.lotId); if (here(l)) sites.push({ lot: l, kind: 'mine', label: `🏪 ${s.brand}`, color: sc.main, model: this._shopModel(true, st) }); });
+    s.rival.stores.forEach(r => { const l = at(r.lotId); if (here(l)) sites.push({ lot: l, kind: 'rival', label: '🐳 大鯨超商', color: '#2f6db5', model: this._shopModel(false) }); });
+    if (ghost && !sites.some(q => q.lot.id === ghost.id)) sites.push({ lot: ghost, kind: 'ghost', label: '📌 蓋在這裡？', color: '#e8761a', model: this._shopModel(true) });
+    this.map.setSites(sites, areas); this.wake();
+  }
+  _leaveMap() {
+    this.mapCam = { t: this.controls.target.clone(), p: this.camera.position.clone() }; this.scene.remove(this.map.group); this._mapControls(false);
+    this.camera.near = 0.1; this.camera.far = 300; this.camera.updateProjectionMatrix(); this.sun.castShadow = !lowQuality; this.sun.intensity = 2.2; this.hemi.intensity = 1.3; this.fly = null; this.mode = null;
+  }
+  _lookAt(x, z, D) { this.controls.target.set(x, 0, z); this.camera.position.set(x + D * 0.18, D * 0.72, z + D * 0.68); this.controls.update(); }
+  // 飛到 (x, z)；D＝鏡頭距離（不給就維持目前的遠近）
+  flyTo(x, z, D = null) {
+    const t0 = this.controls.target.clone(), o0 = this.camera.position.clone().sub(t0); const d0 = o0.length(); const d1 = D || d0; const t1 = new THREE.Vector3(x, 0, z); let s = null;
+    const ms = Math.min(1100, 350 + t0.distanceTo(t1) * 1.5);
+    this.fly = (now) => { s ??= now; const k = Math.min(1, (now - s) / ms), e = k * k * (3 - 2 * k); this.controls.target.lerpVectors(t0, t1, e); this.camera.position.copy(this.controls.target).addScaledVector(o0, (d0 * (d1 / d0) ** e) / d0); if (k >= 1) this.fly = null; this._dirty = true; this.map?.onCamera(); };
+    this.wake(false);
+  }
+  _shopModel(mine, st = null) {
+    const sc = this._sign(); const g = new THREE.Group(); const main = mine ? sc.main : '#2f6db5', accent = mine ? sc.accent : '#9fd0ff';
+    g.add(box(1.8, 0.42, 0.95, matCache('#fffaf0'), 0, 0.21, 0), box(1.86, 0.17, 1.0, matCache(main, { emissive: main, emissiveIntensity: 0.35 }), 0, 0.47, 0), box(1.87, 0.045, 1.01, matCache(accent), 0, 0.37, 0));
+    g.add(box(1.5, 0.28, 0.02, matCache('#d8f2ff', { emissive: '#bfe8ff', emissiveIntensity: 0.55 }), 0, 0.17, 0.48)); [-0.4, 0.4].forEach(x => g.add(box(0.03, 0.3, 0.03, matCache('#8a8a8a'), x, 0.17, 0.49)));
+    if (mine && this.look?.winter) this._bulbs(g, 1.8, 0.58, 0.5);
+    if (st) this._miniDecor(g, st.decor); return g;
   }
   _setSun(cx, cz, span) {
     this.sun.position.set(cx + span * 0.6, span * 1.4, cz + span * 0.9); this.sun.target.position.set(cx, 0, cz);
@@ -595,14 +649,20 @@ export class World {
     this.ghostErr = err; this.wake();
   }
   _bindPointer() {
-    let down = null;
-    this.canvas.addEventListener('pointerdown', (e) => { down = [e.clientX, e.clientY]; this.lastPointer = e.pointerType; });
+    let down = null; let fingers = 0;
+    const up = () => { fingers = Math.max(0, fingers - 1); }; window.addEventListener('pointerup', up, true); window.addEventListener('pointercancel', up, true);
+    this.canvas.addEventListener('pointerdown', (e) => { down = ++fingers > 1 || e.button > 0 && this.mode === 'map' ? null : [e.clientX, e.clientY]; this.fly = null; this.lastPointer = e.pointerType; });
     this.canvas.addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse') this._moveGhost(e); });
     this.canvas.addEventListener('pointerup', (e) => {
       if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 6) return; down = null;
       const r = this.canvas.getBoundingClientRect();
       this.mouse.set((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1);
       this.ray.setFromCamera(this.mouse, this.camera);
+      if (this.mode === 'map') {
+        const site = this.map.pickSite(e.clientX - r.left, e.clientY - r.top); if (site) return this.handlers.lot?.(site.lot.id);
+        const p = this.map.pick(this.ray); if (p) this.handlers.spot?.(p.x, p.z);
+        return;
+      }
       if (this.mode === 'city') {
         const hit = this.ray.intersectObjects(this.lotMeshes || [], false)[0];
         const anyHit = hit || this.ray.intersectObjects(this.root.children, true).find(h => { let o = h.object; while (o && o.parent !== this.root) o = o.parent; return o; });
@@ -689,6 +749,7 @@ export class World {
   }
   _frame(now) {
     if (this.anim) { this.anim(now); this._dirty = this._sceneDirty = true; }
+    if (this.fly) this.fly(now);
     this.controls.update(); // 鏡頭還在動（含慣性滑動）會發 change 事件 → wake
     if (!this._dirty) { this._looping = false; return; }
     if (this._sceneDirty) this.renderer.shadowMap.needsUpdate = true;
