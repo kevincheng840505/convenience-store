@@ -19,7 +19,7 @@ export class Street {
     this.out = PAINT.clone(); this.out.userData = {}; this.lit = new THREE.MeshStandardMaterial({ color: '#8fa6b4', emissive: '#ffd98a', emissiveIntensity: 0, roughness: 0.4 }); this.lit.userData = {};
     this.glow = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, map: canvasTex(64, 64, (g) => { const r = g.createRadialGradient(32, 32, 2, 32, 32, 32); r.addColorStop(0, 'rgba(255,226,160,1)'); r.addColorStop(1, 'rgba(255,200,110,0)'); g.fillStyle = r; g.fillRect(0, 0, 64, 64); }) });
     this.sides = []; this._ground(wet); this._blocks(seed); this._props(seed, sign);
-    this.traffic = new THREE.Group(); this.g.add(this.traffic); if (!low) this._traffic(seed);
+    this.traffic = new THREE.Group(); this.g.add(this.traffic); this.traffic.visible = !low; this._traffic(seed);
     if (wet) this._rain(weather === 'typhoon' ? 520 : 300);
   }
   // 把一組零件併起來，換成會隨天色變暗的材質
@@ -83,7 +83,7 @@ export class Street {
   }
   // 路上的人車與雨：sec＝現實秒數（不跟遊戲倍速，十倍速時才不會亂飛）
   tick(sec) {
-    this.movers?.forEach(m => { const u = ((m.at + sec * m.v) % m.gap) / m.gap; const x = -this.W / 2 + (m.dir > 0 ? u : 1 - u) * m.gap - (m.gap - this.W * 2) / 2; m.o.position.set(x, m.person ? 0 : -0.06, m.z); if (m.person) stride(m.o, sec * 7 + m.at); });
+    if (this.traffic.visible) this.movers.forEach(m => { const u = ((m.at + sec * m.v) % m.gap) / m.gap; const x = -this.W / 2 + (m.dir > 0 ? u : 1 - u) * m.gap - (m.gap - this.W * 2) / 2; m.o.position.set(x, m.person ? 0 : -0.06, m.z); if (m.person) stride(m.o, sec * 7 + m.at); });
     if (this.rain) { const a = this.rain.geometry.attributes.position; this.drops.forEach(([x, y, z], i) => { const h = 7 - ((y + sec * 11) % 7); a.setXYZ(i * 2, x, h, z); a.setXYZ(i * 2 + 1, x - 0.04, h + 0.28, z); }); a.needsUpdate = true; }
   }
   // 依鏡頭位置藏掉會擋住店的那一排房子。回傳有沒有變

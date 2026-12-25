@@ -10,6 +10,8 @@ export const EVENT_RULES = { chance: 0.6, again: 10, from: 2 }; // 每週遇到�
 
 const pay = (s, n) => { s.cash -= n; s.ledger.other += n; };
 const earn = (s, n) => { s.cash += n; s.ledger.other -= n; };
+// 倉庫的貨進貨時只付了現金、沒記成本，貨多了或少了都要在帳上補一筆，月底盈虧才對
+const stock = (s, pid, n) => { s.warehouse[pid] += n; s.ledger.other -= n * PROD[pid].cost; };
 const rep = (st, d) => { st.rep = clamp(st.rep + d, 0, 100); };
 const mood = (p, d) => { p.mood = clamp(p.mood + d, 0, 100); };
 const team = (s, st) => { const ids = new Set(st.schedule.flat()); return s.staff.filter(p => ids.has(p.id)); };
@@ -29,7 +31,7 @@ export const EVENTS = {
     icon: '🍙', title: '公司團購訂單', who: '附近公司的總務', make: (s, r) => { const L = ['rice', 'sandwich', 'water', 'tea', 'cancoffee', 'cookie']; const pid = L[Math.floor(r() * L.length)]; return { pid, n: [80, 100, 120][Math.floor(r() * 3)] }; },
     text: (s, c) => `「我們要辦活動，可以訂 ${c.n} 份${PROD[c.pid].name}嗎？照定價買，明天就要。」`,
     options: (s, c) => { const P = PROD[c.pid], income = c.n * P.ref, rush = Math.round(c.n * P.cost * 1.25); return [
-      { t: '從倉庫出貨', note: `收 $${fmt(income)}，倉庫少 ${c.n} 份（現有 ${fmt(stockOf(s, c.pid))}）`, can: () => stockOf(s, c.pid) < c.n ? '倉庫不夠' : null, run: (s) => { s.warehouse[c.pid] -= c.n; earn(s, income); return `${c.n} 份${P.name}準時送到，總務說下次還找你。`; } },
+      { t: '從倉庫出貨', note: `收 $${fmt(income)}，倉庫少 ${c.n} 份（現有 ${fmt(stockOf(s, c.pid))}）`, can: () => stockOf(s, c.pid) < c.n ? '倉庫不夠' : null, run: (s) => { stock(s, c.pid, -c.n); earn(s, income); return `${c.n} 份${P.name}準時送到，總務說下次還找你。`; } },
       { t: '向廠商調急貨', note: `賺 $${fmt(income - rush)}，調貨比較貴`, run: (s) => { earn(s, income - rush); return '廠商半夜送來，貴了一點，不過訂單保住了。'; } },
       { t: '這次先不接', note: '沒有影響', run: () => '總務有點失望，去問別家了。' },
     ]; },
@@ -67,7 +69,7 @@ export const EVENTS = {
   bulk: {
     icon: '📦', title: '廠商清倉價', who: '業務小林', make: (s, r) => { const L = PRODUCTS.filter(p => !p.season && !p.perish && !p.dayEnd && p.cat !== 'coffee'); return { pid: L[Math.floor(r() * L.length)].id }; },
     text: (s, c) => `「老闆，${PROD[c.pid].name}這批算你六折，今天就要出掉，要不要？」`,
-    options: (s, c) => { const P = PROD[c.pid]; const room = s.whCap - Object.values(s.warehouse).reduce((a, b) => a + b, 0); const buy = (n) => ({ t: `買 ${n} 個`, note: `省 $${fmt(n * P.cost * 0.4)}，進倉庫`, cost: Math.round(n * P.cost * 0.6), asset: true, can: () => room < n ? '倉庫放不下' : null, run: (s) => { s.warehouse[c.pid] += n; return `${n} 個${P.name}搬進倉庫，業務笑得很開心，你也是。`; } });
+    options: (s, c) => { const P = PROD[c.pid]; const room = s.whCap - Object.values(s.warehouse).reduce((a, b) => a + b, 0); const buy = (n) => ({ t: `買 ${n} 個`, note: `省 $${fmt(n * P.cost * 0.4)}，進倉庫`, cost: Math.round(n * P.cost * 0.6), can: () => room < n ? '倉庫放不下' : null, run: (s) => { stock(s, c.pid, n); return `${n} 個${P.name}搬進倉庫，業務笑得很開心，你也是。`; } });
       return [buy(200), buy(500), { t: '不用了', note: '沒有影響', run: () => '業務說那他去問大鯨超商。' }]; },
   },
   raise: {
@@ -127,7 +129,7 @@ export function pendingEvent(s) {
 // 選第 i 個。回傳 { text } 或 { error }
 export function resolveEvent(s, ev, i) {
   const o = ev.options[i]; if (!o) return { error: '沒有這個選項' }; if (s.eventAt === s.day) return { error: '這件事處理過了' }; if (o.why) return { error: o.why };
-  if (o.cost) { if (o.asset) s.cash -= o.cost; else pay(s, o.cost); }
+  if (o.cost) pay(s, o.cost);
   const text = o.run(s, ev.c, rngOf(s, 'result')); s.eventAt = s.day; s.eventLast[ev.id] = s.day; return { text };
 }
 // 事件帶來的效果（跟宣傳活動相乘）：traffic、mix(客群)、boost

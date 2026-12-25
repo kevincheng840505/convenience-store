@@ -24,8 +24,8 @@ test('突發事件：每一件的每個選項都能選，錢和口碑合理，�
       if (ev) {
         seen.add(ev.id); assert.ok(ev.text && ev.who && ev.options.length >= 2, ev.id); assert.ok(ev.options.some(o => !o.why && !o.cost), `${ev.id} 要有不花錢的選項`);
         ev.options.forEach((o, i) => {
-          if (o.why) return; const t = clone(s), e = G.pendingEvent(t); assert.equal(e.id, ev.id); const c0 = t.cash, l0 = t.ledger.other; const r = G.resolveEvent(t, e, i);
-          assert.ok(r.text, `${ev.id}/${i}`); assert.ok(c0 - t.cash >= (o.cost || 0) || t.cash > c0, ev.id); if (!o.asset) assert.equal(c0 - t.cash, t.ledger.other - l0, '帳要對得起來');
+          if (o.why) return; const t = clone(s), e = G.pendingEvent(t); assert.equal(e.id, ev.id); const goods = () => PRODUCTS.reduce((a, p) => a + t.warehouse[p.id] * p.cost, 0); const c0 = t.cash + goods(), l0 = t.ledger.other; const r = G.resolveEvent(t, e, i);
+          assert.ok(r.text, `${ev.id}/${i}`); assert.equal(c0 - t.cash - goods(), t.ledger.other - l0, `${ev.id}/${i}：現金＋存貨的變化要等於帳上的損益`);
           assert.equal(G.pendingEvent(t), null); assert.ok(G.resolveEvent(t, e, i).error); const back = parseSave(serialize(t)); assert.ok(back.ok, back.error); assert.deepEqual(back.state.fx, t.fx);
         });
       }

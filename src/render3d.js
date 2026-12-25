@@ -195,7 +195,7 @@ export class World {
   }
   // 畫質：low＝不畫陰影、解析度 1 倍
   setQuality(q) {
-    this.quality = q; lowQuality = q === 'low';
+    this.quality = q; lowQuality = q === 'low'; if (this.street) this.street.traffic.visible = !lowQuality;
     this.sun.castShadow = !lowQuality && this.mode !== 'map';
     if (lowQuality && this.sun.shadow.map) { this.sun.shadow.map.dispose(); this.sun.shadow.map = null; }
     this._ratio = Math.min(2, window.devicePixelRatio || 1); this.renderer.setPixelRatio(lowQuality ? 1 : this._ratio);
