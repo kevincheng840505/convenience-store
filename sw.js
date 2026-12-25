@@ -1,6 +1,6 @@
 // Service worker for 巷口便利王 3D (offline PWA).
 // Bump VERSION on every deploy that changes any app file, so clients fetch fresh assets.
-const VERSION = 'v7-1';
+const VERSION = 'v8-1';
 const CACHE = 'xiangkou-' + VERSION;
 const PREFIX = 'xiangkou-';
 
@@ -36,6 +36,8 @@ const SHELL = [
   'src/stamps.js',
   'vendor/three.module.min.js',
   'vendor/OrbitControls.js',
+  'vendor/fonts/goround-500.woff2',
+  'vendor/fonts/goround-800.woff2',
   'icons/icon.svg',
   'icons/icon-192.png',
   'icons/icon-512.png',

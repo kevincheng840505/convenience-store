@@ -4,15 +4,16 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>巷口便利王 3D</title>
-<meta name="theme-color" content="#3f8f4a">
+<meta name="theme-color" content="#3a8444">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="preload" href="vendor/fonts/goround-800.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="src/style.css">
 <script type="importmap">{ "imports": { "three": "./vendor/three.module.min.js" } }</script>
 </head>
 <body>
-<header id="hdr"><div class="logo">巷口便利王 <small>3D</small></div></header>
+<header id="hdr"><div class="logo">巷口便利王</div></header>
 <div id="stage">
   <canvas id="view"></canvas>
   <div id="loading">載入 3D 場景中…</div>
