@@ -57,3 +57,10 @@ test('剛開的分店：一鍵補貨會多備它的份', () => {
   const { s, st } = duel(); G.autoStaff(s, st); G.autoBuy(s); G.simulateDay(s); const need = () => ['tea', 'chips', 'rice'].reduce((a, p) => a + G.suggest(s, p), 0); const before = need();
   G.openStore(s, s.lots.find(l => ![...s.stores, ...s.rival.stores].some(x => x.lotId === l.id)).id); G.copyLayout(s, st, s.stores[1]); assert.ok(need() > before);
 });
+test('試吃大會的最後一週剛好是月底：結算時還有效', () => {
+  const { s, r, st } = duel(); G.autoStaff(s, st); s.week = 4; r.hit = 1; r.weak = 2;
+  r.rep = 40; st.rep = 60; for (let p = 0.95; p < 1.3 && G.rivalInfo(s, r).share >= 0.4; p += 0.01) r.price = p; assert.ok(G.rivalInfo(s, r).share < 0.4);
+  r.hit = 0; assert.ok(G.rivalInfo(s, r).share >= 0.4, '沒有效果時不會吃緊'); r.hit = 1; r.weak = 2;
+  st.fixtures.forEach(f => { f.slots = f.slots.map(() => null); f.stock = f.stock.map(() => 0); }); s.cash = 9e6; st.schedule = [[], [], []]; st.rep = 62;
+  G.simulateDay(s); assert.ok(!s.rival.stores.includes(r), '應該關門');
+});

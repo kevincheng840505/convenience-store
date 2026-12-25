@@ -779,9 +779,10 @@ export function simulateDay(s) {
   // 圖鑑、任務進度與結算（獎金在月底付房租之前入帳）
   P.recordWeek(s, { Rs, sold, missed, shown, day: day0 }).forEach(m => { report.events.push(m); addLog(s, m); });
 
-  s.day++; s.rival.stores.forEach(r => { if (r.hit) r.hit--; });
+  s.day++;
   let month = null;
   if (s.week === 4) { month = endMonth(s); s.week = 1; s.month++; if (s.month > 12) { s.month = 1; s.year++; } } else s.week++;
+  s.rival.stores.forEach(r => { if (r.hit) r.hit--; }); // 月底結算完才扣：最後一週的效果也要算進這個月
   P.afterAdvance(s, month).forEach(m => { report.events.push(m); addLog(s, m); });
   report.levelUps = levelUps(s); report.levelUps.forEach(u => { report.events.push(u.text); addLog(s, u.text); });
   s.weather = rollWeather(s.month);
