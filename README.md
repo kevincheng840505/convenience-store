@@ -72,7 +72,7 @@ node tests/balance-harness.js --diff mom --bot expand   # 只跑一種（expand�
 
 ## 3D 效能
 
-手機的瓶頸是每個畫面的繪製次數，所以店內盡量合併：`bake()` 把同一個模型裡單色的方塊併成一個 Mesh（顏色寫進頂點），`cachedModel()` 讓同款設備、同樣打扮的人共用幾何，全店商品是一個 `InstancedMesh`。加新模型時照舊用 `box()` 組，最後 `bake()` 一次；會單獨動的零件標 `userData.keep`。畫面連續慢於每秒 30 張時，`_pace()` 會自動降解析度。
+手機的瓶頸是每個畫面的繪製次數，所以店內盡量合併：`bake()` 把同一個模型裡單色的方塊併成一個 Mesh（顏色寫進頂點），`cachedModel()` 讓同款設備、同樣打扮的人共用幾何，全店商品是一個 `InstancedMesh`。加新模型時照舊用 `box()` 組，最後 `bake()` 一次；會單獨動的零件標 `userData.keep`。街景的建物每張圖磚切成 4×4 塊，鏡頭外的不畫。畫面連續慢於每秒 30 張時，`_pace()` 會自動降解析度。
 
 ## 介面風格
 

@@ -376,3 +376,12 @@ body.mobile .prep button { flex: 1; padding: 8px 6px; }
 body.mobile.land .prep { flex: 0 1 auto; order: 0; }
 body.mobile.land .prep button { white-space: nowrap; flex: none; padding: 8px 9px; }
 body.mobile.land #guide { left: auto; right: 6px; width: 300px; }
+
+/* ---------- 對手、分店總覽 ---------- */
+.rivalbox { flex: 1 1 100%; }
+.rivalbox .card { margin: 6px 0; }
+.rowbtn { display: flex; justify-content: space-between; align-items: center; gap: 10px; width: 100%; text-align: left; margin: 5px 0; padding: 8px 11px; font-weight: 500; }
+.hint.pos { color: var(--pos); } .hint.neg { color: var(--neg); }
+.branch.bad { border-color: #e9b4b0; }
+.bhead { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+.warnbtn { color: var(--neg); border-color: #e9b4b0; }

@@ -2,7 +2,7 @@
 import * as G from './sim.js';
 import { CUSTOMER_TYPES, PRODUCTS, PROD, FIXTURES, CAT_NAMES, DISTRICTS, TRAITS, SHIFTS, MIN_WAGE, WEATHER, DIFFICULTY, RIVAL_NAME, TIER_MULT, ACHIEVEMENTS, QUEST_TEMPLATES,
   COINS, DECOR, DECOR_RULES, SIGN_COLORS, UNIFORMS, LEVEL_BONUS,
-  SERVICES, SERVICE_RULES, SPECIALTIES, JOB_ADS, MANAGER_RULES, RETIRE_WEEKS, DISTRICT_TITLES, DISTRICT_TITLE_RULES, STAMP_RULES, CHALLENGE_GOALS, CHALLENGE_RULES, TUTORIAL, COIN_EXCHANGE, BUYOUT_RULES, PROMOS, PROMO_RULES } from './data.js';
+  SERVICES, SERVICE_RULES, SPECIALTIES, JOB_ADS, MANAGER_RULES, RETIRE_WEEKS, DISTRICT_TITLES, DISTRICT_TITLE_RULES, STAMP_RULES, CHALLENGE_GOALS, CHALLENGE_RULES, TUTORIAL, COIN_EXCHANGE, BUYOUT_RULES, PROMOS, PROMO_RULES, RIVAL_MOVES, RIVAL_RULES } from './data.js';
 import { ATTRIBUTION } from './tiles.js';
 import { CITIES, CITY_IDS, HOME_CITY, landmarksOf, nearestCell, TAIWAN_OUTLINE, UNLOCK_RESERVE, overviewXY } from './cities.js';
 import { World, heatFromReplay } from './render3d.js';
@@ -365,7 +365,7 @@ function renderTools() {
     <h4>服務設施 <span class="hint">帶來額外客人，每家店每種一台</span></h4>
     <div class="fxlist">${Object.keys(FIXTURES).filter(k => FIXTURES[k].service).map(toolButton).join('')}</div></div>
     ${ui.tool ? placingBar() : ''}
-    <div class="row"><button class="small" id="tpl">套用建議配置</button><button class="small ${ui.heat ? 'on' : ''}" id="heat">動線熱度</button></div>
+    <div class="row"><button class="small" id="tpl">套用建議配置</button>${S.stores.length > 1 ? '<button class="small" id="copyLay">照別家店擺</button>' : ''}<button class="small ${ui.heat ? 'on' : ''}" id="heat">動線熱度</button></div>
     ${chk.ok ? '<div class="ok">✔ 配置沒問題，可以營業</div>' : chk.problems.map(p => `<div class="warn">⚠ ${esc(p)}</div>`).join('')}
     <div class="hint" style="margin-top:6px">店面 ${st.w}×${st.d} 格・門在前方</div>`;
   bindTools(el, st);
@@ -376,6 +376,11 @@ function bindTools(el, st) {
   if ($('#cancelTool')) $('#cancelTool').onclick = () => { setTool(null); refresh(); };
   if ($('#placeHere')) $('#placeHere').onclick = () => { W3.handlers.place(ui.tool); renderTools(); };
   $('#tpl').onclick = () => applyTemplate(st);
+  if ($('#copyLay')) $('#copyLay').onclick = async () => {
+    const list = S.stores.filter(o => o !== st && o.fixtures.length); if (!list.length) return toast('別家店也還是空的');
+    const i = await modal('照別家店擺', `<p>選一家店，把它的設備、商品和售價搬過來。</p>${st.fixtures.length ? '<p class="hint">這家店目前的設備會全額退費。</p>' : ''}<div class="row"><select id="layFrom" aria-label="照哪家店擺">${list.map(o => `<option value="${o.id}">${esc(G.storeName(S, o))}（${o.w}×${o.d} 格）</option>`).join('')}</select></div>`, [{ t: '取消' }, { t: '照著擺', primary: true }]);
+    if (i === 1) copyFrom(S.stores.find(o => o.id === $('#layFrom').value));
+  };
   $('#heat').onclick = () => { if (!ui.replays[st.id]) return toast('營業過一天才有動線資料'); ui.heat = !ui.heat; redrawStore(); refresh(); };
 }
 
@@ -418,7 +423,7 @@ function peakChart(D) {
 function lotAction(l, cost) {
   const mine = S.stores.find(st => st.lotId === l.id); const riv = S.rival.stores.find(x => x.lotId === l.id);
   if (mine) return `<button class="primary" data-go="${S.stores.indexOf(mine)}">進去看看我的店</button>`;
-  if (riv) return `<p><b>這裡是${RIVAL_NAME}</b>（口碑 ${riv.rep | 0}）</p>`;
+  if (riv) return rivalBox(l, riv);
   const b = G.buyoutFor(S, l.id);
   const buy = b ? `<div class="box buyout">🤝 <b>${RIVAL_NAME}的舊店面</b>：可以收購接手（還剩 ${b.until - S.day + 1} 週）<br><span class="hint">含整套設備（直接可以營業）、老客人還記得這裡，口碑從 ${BUYOUT_RULES.rep} 開始。</span><br>
     <button class="green" id="buyout" ${S.cash < b.price ? 'disabled' : ''}>收購接手（${money(b.price)}）</button></div>` : '';
@@ -448,9 +453,19 @@ function compareTable() {
     ${row('人潮／千元租', per.map(v => +v.toFixed(1)), v => v, Math.max)}${row('附近超商', P.map(p => p.lot.conv), v => `${v} 家`, Math.min)}${row('評價', R.map(x => x.stars), v => stars(v), Math.max)}
     <tr><td class="l"></td>${P.map((p, i) => `<td><button class="small" data-unpick="${i}" aria-label="移除 ${'ABC'[i]}">✕</button></td>`).join('')}</tr></table>`;
 }
+// 對手的店：生意好不好、離關門還多遠、這週能出什麼招
+const RIVAL_STATE = { good: ['生意不錯', 'neg'], ok: ['生意普通', ''], bad: ['生意吃緊', 'pos'] };
+function rivalBox(l, r) {
+  const I = G.rivalInfo(S, r), [txt, cls] = RIVAL_STATE[I.state];
+  const why = !I.near.length ? '附近沒有你的店，搶不到它的客人。在 300 公尺內開一家，就能跟它搶。' : I.state === 'bad' ? `照這樣再 ${I.left} 個月底它就會關門，舊店面可以讓你收購。` : `它的客源佔比 ${Math.round(I.share * 100)}%，壓到 40% 以下、連續 ${RIVAL_RULES.close} 個月，它就會關門。`;
+  const block = Object.keys(RIVAL_MOVES).map(k => G.rivalMoveBlock(S, l.id, k)); const same = block[0] && block.every(b => b === block[0]) ? block[0] : '';
+  return `<div class="box rivalbox"><b>🐳 這裡是${RIVAL_NAME}</b>　<b class="${cls}">${txt}</b>${I.hit ? ' <span class="tag">客人正被你拉走</span>' : ''}<br>口碑 ${r.rep | 0}・售價約行情的 ${Math.round(r.price * 100)}%・跟你搶客的店 ${I.near.length} 家<br><span class="hint">${why}</span>
+    ${I.near.length ? `<h4>這週出一招</h4>${Object.entries(RIVAL_MOVES).map(([k, M], i) => `<div class="card promo ${block[i] ? 'locked' : ''}"><div><b>${M.icon} ${M.name}</b><br><span class="hint">${M.desc}</span></div><button class="small" data-move="${k}" ${block[i] ? 'disabled' : ''}>${money(M.cost)}</button></div>`).join('')}
+    <p class="hint">${same ? `⏳ ${same}。` : ''}每週只能出一招，對手有時會回敬。</p>` : ''}</div>`;
+}
 function rivalList() {
   const here = S.rival.stores.map(x => G.lotById(S, x.lotId)).filter(l => l && l.city === S.cities.current);
-  return `<h4>${RIVAL_NAME}（這個城市 ${here.length} 家、全台 ${S.rival.stores.length} 家）</h4><div class="hint">${here.map(l => `${esc(l.area || '')}・${DISTRICTS[l.district].name}`).join('、') || '這裡沒有店'}</div>`;
+  return `<h4>${RIVAL_NAME}（這個城市 ${here.length} 家、全台 ${S.rival.stores.length} 家）</h4>${here.map(l => { const I = G.rivalInfo(S, S.rival.stores.find(r => r.lotId === l.id)); return `<button class="rowbtn" data-rival="${l.id}"><span>🐳 ${esc(l.area || '')}・${DISTRICTS[l.district].name}</span><span class="hint ${RIVAL_STATE[I.state][1]}">${I.near.length ? RIVAL_STATE[I.state][0] : '離你的店很遠'}</span></button>`; }).join('') || '<div class="hint">這裡沒有店</div>'}`;
 }
 function cityPanel() {
   const l = ui.lot && G.lotById(S, ui.lot);
@@ -459,7 +474,7 @@ function cityPanel() {
   const intro = cityHead() + (ui.simpleMap ? `<p class="hint">點地圖上的地塊看看。每塊地標了真實的行政區，📍是地標；每種地段的客人組成、尖峰時段和想買的東西都不一樣。</p>`
     : `<p><b>👆 這是真實的${CITIES[S.cities.current].name}街道，點任何一條街邊就能蓋店。</b></p><p class="hint">地段、人潮、租金照那裡真正的環境算：附近的車站、學校、大樓、商店和已經有的超商。單指（左鍵）拖曳移動，雙指（右鍵）旋轉。</p>
     <h4>帶我去</h4><div class="row goto">${landmarksOf(S.cities.current).map((m, i) => `<button class="small" data-mark="${i}">${esc(m.name)}</button>`).join('')}</div>`);
-  return intro + (ui.simpleMap ? '' : compareTable()) + (l ? lotCard(l) + rivalList() : districtList());
+  return intro + (ui.simpleMap ? '' : compareTable()) + (l ? lotCard(l) + rivalList() : (S.stores.length ? rivalList() : '') + districtList());
 }
 // 目前城市的資訊、切換按鈕
 function cityHead() {
@@ -487,6 +502,11 @@ function bindCity() {
     if (ui.spot) { const { lot, maps, map } = ui.spot; err = G.openStoreAt(S, lot, nearbyLots(maps, map.P, lot)); if (!err) { ui.lot = lot.id; ui.spot = null; } } else err = G.openStore(S, ui.lot);
     if (err) return act(err);
     ui.sel = S.stores.length - 1; ui.fix = null; ui.tab = 'fixture'; save(); showStore();
+    if (first && !S.tutorial.done) return; // 教學會一步一步帶
+    if (!first && S.stores[0].fixtures.length) {
+      if (await modal('分店開張', `<p>要照<b>${esc(G.storeName(S, S.stores[0]))}</b>的樣子準備好嗎？</p><p class="hint">會買一樣的設備、擺一樣的商品、訂一樣的價格，順便把三班排好。店面大小不同時，放不下的會略過；之後都能再改。</p>`, [{ t: '自己來' }, { t: '照總店準備', primary: true }]) === 1) { copyFrom(S.stores[0]); autoStaff(store()); showStore(); }
+      return;
+    }
     await modal(first ? '開店囉！' : '分店開張', `<p>現在是空店面。接下來：</p><ol>
       <li>左邊工具列放<b>收銀櫃台</b>和各種貨架，或按「套用建議配置」。<b>熱食台和咖啡機要緊貼櫃台</b>。</li>
       <li>點一下貨架，在右邊<b>陳列</b>決定每一格放什麼。視線高度那層比較好賣；櫃台旁邊適合放口香糖、巧克力這類順手買的東西；把飲料櫃放在最裡面，客人會一路經過其他貨架。</li>
@@ -495,6 +515,8 @@ function bindCity() {
       <li>按下方 <b>▶ 開始營業</b>。</li></ol>`);
   };
   document.querySelectorAll('[data-go]').forEach(b => b.onclick = () => { ui.sel = +b.dataset.go; showStore(); });
+  document.querySelectorAll('[data-rival]').forEach(b => b.onclick = () => { if (ui.running) return; W3.handlers.lot(b.dataset.rival); $('#side .body').scrollTop = 0; const l = G.lotById(S, b.dataset.rival); if (!ui.simpleMap && W3.map) { const s = W3.map.sites.find(s => s.lot.id === l.id); if (s) W3.flyTo(...(s.at || [s.x, s.z]), 60); } });
+  document.querySelectorAll('[data-move]').forEach(b => b.onclick = () => { const r = G.rivalMove(S, ui.lot, b.dataset.move); if (r.err) return toast('⚠️ ' + r.err); SND.play(r.ok ? 'buy' : 'bad'); save(); showCity(); toast(r.text); });
   document.querySelectorAll('[data-mark]').forEach(b => b.onclick = () => { const m = landmarksOf(S.cities.current)[+b.dataset.mark]; if (ui.mobile) { ui.sheet = false; refresh(); } W3.flyTo(...W3.map.P.toWorld(m.lat, m.lng), 80); });
   if ($('#overview')) $('#overview').onclick = overviewModal;
   if ($('#buyout')) $('#buyout').onclick = async () => {
@@ -731,8 +753,15 @@ function lastDayBox(st) {
     <h4>客群</h4>${Object.entries(R.byType).map(([k, v]) => `<span class="tag" style="border-color:${CUSTOMER_TYPES[k].color}">${CUSTOMER_TYPES[k].name} ${v}</span>`).join('')}
     ${Object.keys(R.notSold).length ? `<h4>客人想買但你沒賣</h4><div>${Object.entries(R.notSold).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([k, v]) => `<span class="tag">${PROD[k].name} ${v}</span>`).join('')}</div>` : ''}`;
 }
+// 分店總覽：每家店一列，問題直接點過去處理
+function branchBox() {
+  const all = S.stores.map((st, i) => ({ st, i, bad: G.storeIssues(S, st) })); if (all.length < 2) return '';
+  return `<h3>🏪 分店總覽</h3>${all.map(({ st, i, bad }) => { const R = st.last; const prev = R ? st.rep - R.repDelta : st.rep;
+    return `<div class="card branch ${bad.length ? 'bad' : ''}"><div class="bhead"><button class="small" data-branch="${i}" data-btab="fixture"><b>${esc(G.storeName(S, st))}</b></button><span class="hint">${R ? `營收 ${money(R.rev)}／天・` : ''}口碑 ${st.rep.toFixed(0)}${R && Math.round(st.rep) !== Math.round(prev) ? (st.rep > prev ? ' ▲' : ' ▼') : ''}</span></div>
+      <div class="row">${bad.length ? bad.map(b => `<button class="small warnbtn" data-branch="${i}" data-btab="${b.tab}">⚠ ${b.text}</button>`).join('') : '<span class="pos">✔ 沒問題</span>'}</div></div>`; }).join('')}`;
+}
 function reportPanel() {
-  return `${ledgerBox()}
+  return `${branchBox()}${ledgerBox()}
     ${profitChart()}
     ${lastDayBox(store())}
     <h4>事件</h4><div class="hint" style="line-height:1.7">${S.log.slice(0, 20).map(esc).join('<br>') || '—'}</div>`;
@@ -1026,7 +1055,7 @@ function dailyModal() {
 
 // 各面板的按鈕；沒顯示的面板自然選不到東西
 function bindSide(b) { const st = store(); bindFixture(b, st); bindStock(b); bindPrice(b, st); bindStaff(b, st); bindLook(b, st);
-  b.querySelectorAll('[data-bt]').forEach(x => x.onclick = () => { ui.bookTab = x.dataset.bt; renderSide(); }); if ($('#dailyOpen')) $('#dailyOpen').onclick = dailyModal; if ($('#toLook')) $('#toLook').onclick = () => { ui.tab = 'look'; renderSide(); }; }
+  b.querySelectorAll('[data-bt]').forEach(x => x.onclick = () => { ui.bookTab = x.dataset.bt; renderSide(); }); if ($('#dailyOpen')) $('#dailyOpen').onclick = dailyModal; b.querySelectorAll('[data-branch]').forEach(x => x.onclick = () => { ui.sel = +x.dataset.branch; ui.fix = null; ui.tab = x.dataset.btab; if (ui.tab === 'staff') ui.staffView = 'team'; showStore(); ui.sheet = true; refresh(); $('#sideBody').scrollTop = 0; }); if ($('#toLook')) $('#toLook').onclick = () => { ui.tab = 'look'; renderSide(); }; }
 function bindFixture(b, st) {
   b.querySelectorAll('[data-slot]').forEach(s => s.onchange = () => { G.setSlot(S, st, ui.fix, +s.dataset.slot, s.value); save(); redrawStore(); refresh(); });
   b.querySelectorAll('[data-fix]').forEach(x => x.onclick = () => { ui.fix = x.dataset.fix; redrawStore(); refresh(); });
@@ -1070,6 +1099,10 @@ function bindStaff(b, st) {
   });
 }
 
+function copyFrom(from) {
+  const r = G.copyLayout(S, from, store()); ui.fix = null; save(); redrawStore();
+  act(null, `擺好了 ${r.put} 件設備${r.skip ? `，有 ${r.skip} 件放不下或錢不夠` : ''}${r.ok ? '' : '，還有問題要處理'}`);
+}
 function autoStaff(st) {
   const r = G.autoStaff(S, st); metaTrack('staff');
   act(r.left ? `還有 ${r.left} 班沒人，去「應徵者」刊登徵才` : null, r.hired ? `錄取了 ${r.hired} 個人，三班都排好了` : '三班都排好了');
@@ -1230,6 +1263,8 @@ function help() {
     <b>進貨</b>：所有店共用一個倉庫。鮮食會壞、熱食打烊就丟。🎐 季節商品只有當季進得到貨，擺出來會吸引客人特地來買。<br>
     <b>自動補貨</b>：打開之後每週開門前自動補到建議量；月底那週會先把房租留下來。<br>
     <b>宣傳活動</b>：開門前可以辦一檔活動，從發傳單到電視廣告，分店越多能辦的越多；同一檔連著辦效果會變差。<br>
+    <b>跟${RIVAL_NAME}過招</b>：在地圖上點它的店，看得到生意好不好、離關門還多遠；你的店在附近的話，每週可以出一招，它有時會回敬。<br>
+    <b>分店</b>：開分店時可以照總店擺好、排好班；報表最上面有分店總覽，哪家店有問題點了就過去。<br>
     <b>任務</b>：每週 3 個週任務、每月 1 個月任務，完成拿現金或口碑、裝飾點。<br>
     <b>圖鑑與成就</b>：記錄每種商品的累計銷量、最佳週、缺貨次數；一個分類全部賣過、達成成就都有稱號，成就另給品牌點數。<br>
     <b>每日簽到</b>：照真實日期，每天簽到和完成小任務拿裝飾點（不給現金）。裝飾點有兩池：這局任務給的、簽到存下來的（跨存檔），介面顯示合計，花的時候先扣這局的。<br>
