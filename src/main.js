@@ -1194,7 +1194,7 @@ async function startDay() {
   if (ui.view !== 'store') showStore();
   ui.running = true; ui.today = report; ui.paused = false; if (ui.mobile) ui.sheet = false; if (ui.speed === 'skip') ui.speed = 1; refresh();
   const st = store(); const rp = replays[st.id]; const R = report.stores.find(r => r.id === st.id);
-  W3.showStore(S, st, { weather: report.weather }); W3.renderFixtures([]); W3.updateStock(rp.snapshots[0].stock);
+  applyLook(); W3.showStore(S, st, { weather: report.weather }); W3.renderFixtures([]); W3.updateStock(rp.snapshots[0].stock);
   const who = ui.who = personCard({ $, esc, replay: rp, staff: (id) => S.staff.find(p => p.id === id), pick: (c) => W3.pickPerson(c), money, G }); W3.handlers.person = who.show;
   SND.play('open'); const heard = { in: 0, out: 0 }; // 客人進門、結帳各響一聲（太密的由 sound.js 擋掉）
   const enters = rp.customers.map(c => c.t0), pays = rp.customers.filter(c => c.end != null).sort((a, b) => a.end - b.end);
