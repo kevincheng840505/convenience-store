@@ -5,7 +5,7 @@ import * as Geo from './geo.js';
 import { fetchTile } from './tiles.js';
 import { CITIES, landmarksOf, TRADE_AREA } from './cities.js';
 
-const NEAR = 14, FAR = 12;
+const NEAR = 14, FAR = 12, CUT = 4;
 const FAR_ONLY = 420;            // 鏡頭距離超過這個就只看全市圖
 const col = (h) => { const c = new THREE.Color(h); return [c.r, c.g, c.b]; };
 // 配色：街區像白色的紙模型，路是冷灰，公園和水才有顏色，這樣有招牌色的店一眼就看得到
@@ -84,9 +84,10 @@ function* buildFlat(F, m, ox, oz, size, y0, far) {
     yield;
   }
 }
-function* buildBuildings(W, R, m, skip) {
+// at(b)：這棟樓要放進哪一塊（一張圖磚切成好幾塊，鏡頭外的那幾塊就不用畫）
+function* buildBuildings(at, m, skip) {
   for (const b of m.buildings) {
-    if (skip(b)) continue;
+    if (skip(b)) continue; const { W, R } = at(b);
     const h1 = Geo.hash2(b.cx, b.cz), h2 = Geo.hash2(b.cz, b.cx); const wall = (b.h > 6 ? GLASS[Math.floor(h1 * GLASS.length)] : WALLS[Math.floor(h1 * WALLS.length)]);
     const roof = b.h > 3 ? ROOFS[Math.floor(h2 * 3)] : ROOFS[Math.floor(h2 * ROOFS.length)]; const lo = b.base, hi = Math.max(b.h, lo + 0.2);
     const sign = Geo.ringArea(b.outer) > 0 ? 1 : -1; const dk = lo > 0.5 ? 1 : 0.72;
@@ -241,10 +242,11 @@ export class CityMap {
     const { map: m, ox, oz, size } = t; const far = t.z === FAR; const F = { pos: new Buf('pos'), col: new Buf('col') }; yield* buildFlat(F, m, ox, oz, size, far ? -1.2 : 0, far);
     const g = new THREE.Group(); g.add(new THREE.Mesh(yield* geometry({ position: F.pos, color: F.col }), this.flatMat));
     if (!far) {
-      const W = { pos: new Buf('pos'), nor: new Buf('nor'), col: new Buf('col'), uv: new Buf('uv') }, R = { pos: new Buf('pos'), nor: new Buf('nor'), col: new Buf('col') };
-      yield* buildBuildings(W, R, m, (b) => this._cleared(b));
-      const walls = new THREE.Mesh(yield* geometry({ position: W.pos, normal: W.nor, color: W.col, uv: W.uv }), this.wallMat), roofs = new THREE.Mesh(yield* geometry({ position: R.pos, normal: R.nor, color: R.col }), this.roofMat);
-      if (W.pos.i) g.add(walls, roofs); t.index ||= Geo.buildingIndex(m.buildings);
+      const parts = new Map(), cut = (v) => Math.max(0, Math.min(CUT - 1, Math.floor(v / size * CUT)));
+      const at = (b) => { const k = cut(b.cx - ox) * CUT + cut(b.cz - oz); if (!parts.has(k)) parts.set(k, { W: { pos: new Buf('pos'), nor: new Buf('nor'), col: new Buf('col'), uv: new Buf('uv') }, R: { pos: new Buf('pos'), nor: new Buf('nor'), col: new Buf('col') } }); return parts.get(k); };
+      yield* buildBuildings(at, m, (b) => this._cleared(b));
+      for (const [k, { W, R }] of parts) { if (W.pos.i) g.add(new THREE.Mesh(yield* geometry({ position: W.pos, normal: W.nor, color: W.col, uv: W.uv }), this.wallMat), new THREE.Mesh(yield* geometry({ position: R.pos, normal: R.nor, color: R.col }), this.roofMat)); parts.delete(k); }
+      t.index ||= Geo.buildingIndex(m.buildings);
       const T = treeSpots(m, ox, oz, size, this.w.quality === 'low' ? 250 : 1100); yield;
       if (T.length) { const I = new THREE.InstancedMesh(this.treeGeo, this.treeMat, T.length); const M = new THREE.Matrix4(); T.forEach(([x, z], i) => { const s = 0.7 + Geo.hash2(x, z) * 0.7; M.makeScale(s, s, s).setPosition(x, 0, z); I.setMatrixAt(i, M); }); I.computeBoundingSphere(); g.add(I); }
       if (!t.labeled) { t.labeled = true; this._tileLabels(t); }
@@ -314,7 +316,7 @@ export class CityMap {
   // ---------- 店 ----------
   // sites：[{ lot, kind: 'mine'|'rival'|'ghost', label, color, model }]（world 給的，model 面向 +z）
   setSites(sites, areas) {
-    this._dropLabels(l => l.tile === 'site'); this.stores.traverse(o => { if (o.userData.own) { o.geometry.dispose(); o.material.dispose(); } }); this.stores.clear();
+    this._dropLabels(l => l.tile === 'site'); this.stores.traverse(o => { if (o.isMesh && !o.geometry.userData.shared) o.geometry.dispose(); if (o.userData.own) o.material.dispose(); }); this.stores.clear();
     const before = this.sites.filter(s => s.kind !== 'ghost').map(s => s.lot.id).join(); this.sites = sites;
     sites.forEach(s => {
       this.stores.add(s.model); const [x, z] = Geo.lotSpot(this.P, s.lot); s.x = x; s.z = z; s.rot = s.lot.rot || 0;

@@ -150,8 +150,8 @@ export function validate(s) {
   uniq([...s.staff, ...s.candidates].map(p => p.id), '員工編號');
   need(Array.isArray(s.stores), '店面');
   s.stores.forEach(st => checkStore(st, lotIds, new Set(s.staff.map(p => p.id))));
-  need(isObj(s.rival) && num(s.rival.cash) && int(s.rival.cool, 0) && Array.isArray(s.rival.stores), '對手');
-  s.rival.stores.forEach(r => need(isObj(r) && lotIds.has(r.lotId) && num(r.rep) && num(r.price) && num(r.weak), '對手店面'));
+  need(isObj(s.rival) && (s.rival.moved === undefined || int(s.rival.moved, 0)) && (s.rival.angry == null || (typeof s.rival.angry === 'string' && ID.test(s.rival.angry))) && num(s.rival.cash) && int(s.rival.cool, 0) && Array.isArray(s.rival.stores), '對手');
+  s.rival.stores.forEach(r => need(isObj(r) && lotIds.has(r.lotId) && num(r.rep) && num(r.price) && num(r.weak) && (r.hit === undefined || int(r.hit, 0, 9)) && (r.last === undefined || int(r.last, 0)), '對手店面'));
   uniq([...s.stores, ...s.rival.stores].map(x => x.lotId), '地塊佔用');
   uniq(s.stores.map(st => st.manager).filter(Boolean), '店長（一個人只能當一家店的店長）');
   need(typeof s.autoStock === 'boolean' && intMap(s.promoLast, PROMOS) && (s.promo === null || (isObj(s.promo) && typeof s.promo.id === 'string' && has(PROMOS, s.promo.id) && num(s.promo.k) && s.promo.k > 0 && s.promo.k <= 1 && int(s.promo.cost, 0))), '宣傳活動');

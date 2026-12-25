@@ -9,7 +9,7 @@ export function promoBlock(s, id) {
   const A = PROMOS[id]; if (!A) return '沒有這種活動';
   if (!s.stores.length) return '先開一家店';
   if (s.stores.length < A.stores) return `要有 ${A.stores} 家店`;
-  const back = s.promo ? promoCost(s, s.promo.id) : 0; // 換活動會先退前一檔的錢
+  const back = s.promo ? s.promo.cost : 0; // 換活動會先退前一檔的錢
   return s.cash + back < promoCost(s, id) ? '資金不足' : null;
 }
 export function startPromo(s, id) {

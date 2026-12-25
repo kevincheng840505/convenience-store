@@ -20,6 +20,8 @@ test('宣傳活動：依店數解鎖，費用記帳，反悔全額退', () => {
   G.cancelPromo(s); assert.equal(s.cash, c0); assert.equal(s.ledger.other, 0); assert.equal(s.promo, null);
   const m = game(3); assert.equal(G.promoCost(m, 'flyer'), PROMOS.flyer.cost * 3);
   s.cash = 100; assert.equal(G.startPromo(s, 'flyer'), '資金不足');
+  // 排好活動後又開分店：退的是當初付的錢，不能靠差額超支
+  const n = game(1); G.startPromo(n, 'flyer'); G.openStore(n, n.lots.find(l => ![...n.stores, ...n.rival.stores].some(x => x.lotId === l.id)).id); n.cash = 0; assert.equal(G.startPromo(n, 'flyer'), '資金不足'); assert.equal(n.cash, 0);
 });
 
 test('宣傳活動：來客變多、只管一週，連著辦效果剩一半', () => {

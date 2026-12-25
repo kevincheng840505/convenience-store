@@ -230,6 +230,13 @@ export const DIFFICULTY = {
 };
 
 export const RIVAL_NAME = '大鯨超商';
+// 跟對手過招：都是熱鬧的小手段。hit＝對手吸引力打折幾週、rep＝對手口碑增減、risk＝出糗的機率（自己附近的店口碑 -3）
+export const RIVAL_MOVES = {
+  taste:  { name: '門口試吃大會', icon: '🍢', cost: 8000, hit: 2, desc: '把客人香過來，兩週內它比較沒人去' },
+  mascot: { name: '吉祥物踩街', icon: '🎭', cost: 15000, rep: -14, risk: 0.2, desc: '搶走風采，它的口碑大跌；小心跌倒出糗' },
+  poach:  { name: '挖角它的店員', icon: '🤝', cost: 25000, rep: -6, fail: 0.35, desc: '成功的話，一位好手會來應徵' },
+};
+export const RIVAL_RULES = { hitK: 0.65, storeWait: 3, fightBack: 0.4, close: 3 }; // hitK＝被搶客時的吸引力；同一家店隔幾週才能再出招；對手回擊機率；連幾個月生意差就關門
 export const OPEN_COST = 250000; // 裝潢費
 
 // ---------- 任務（第 1 階段留存） ----------
