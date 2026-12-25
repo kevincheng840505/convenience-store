@@ -200,7 +200,8 @@ table.grid tr.off td { color: var(--ink-3); }
 #modal .foot button { padding: 8px 18px; font-size: 14px; }
 #modal .foot button.primary { padding-bottom: 10px; }
 @keyframes rise { from { opacity: 0; transform: translateY(10px); } }
-.toast { position: fixed; left: 50%; top: 76px; transform: translateX(-50%); background: var(--ink); color: #fff; padding: 10px 18px; border-radius: 8px; z-index: 60; transition: opacity .3s; box-shadow: var(--shadow); }
+#toasts { position: fixed; left: 50%; top: 76px; transform: translateX(-50%); z-index: 60; display: flex; flex-direction: column; align-items: center; gap: 6px; width: max-content; max-width: 92vw; pointer-events: none; }
+.toast { background: var(--ink); color: #fff; padding: 10px 18px; border-radius: 8px; transition: opacity .3s; box-shadow: var(--shadow); text-align: center; }
 
 /* ===== 標題畫面：夜裡的巷口 ===== */
 #modal.opening { background: linear-gradient(#0c1530 0%, #1b2b56 55%, #3a4a78 100%); padding: 0; overflow: auto; align-items: flex-start; }
@@ -340,7 +341,8 @@ body.mobile.land #bottom .clock { font-size: 14px; padding: 8px; }
 body.mobile #modal:not(.opening) { padding: 6px; }
 body.mobile #modal .win { max-height: 94dvh; }
 body.mobile #modal .body { padding: 13px; }
-body.mobile .toast { top: 62px; width: max-content; max-width: 92vw; text-align: center; }
+body.mobile #toasts { top: 62px; }
+body.mobile .toast { padding: 7px 14px; font-size: 13px; }
 body.mobile #banner { left: 6px; right: 6px; top: 6px; font-size: 12.5px; padding: 7px 40px 7px 10px; }
 body.mobile.tools-on #banner, body.mobile.land.sheet-open #banner { display: none; }
 body.mobile .overview { grid-template-columns: 1fr; }
@@ -356,3 +358,21 @@ body.mobile .glass { padding: 16px 12px; }
 body.mobile .diffs button small { font-size: 11.5px; }
 
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+
+/* ---------- 開門前的準備、宣傳活動、報告裡的捷徑 ---------- */
+.prep { display: flex; gap: 6px; }
+.prep button.on, .prep button.on:hover:not(:disabled) { background: var(--brand-soft); border-color: var(--brand); color: var(--brand-ink); font-weight: 800; }
+#bottom .speeds.hidden { display: none; }
+.check { display: inline-flex; align-items: center; gap: 6px; font-weight: 500; cursor: pointer; min-height: 36px; }
+.check input { width: 19px; height: 19px; accent-color: var(--brand); }
+.promo { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.promo button { flex: none; min-width: 78px; }
+.promo.on { border-color: var(--brand); background: var(--brand-soft); }
+.promo.locked > div { opacity: .55; }
+#modal p button.small { margin-top: 6px; }
+#guide .sp { flex: 1; }
+body.mobile .prep { flex: 1 1 100%; order: 3; }
+body.mobile .prep button { flex: 1; padding: 8px 6px; }
+body.mobile.land .prep { flex: 0 1 auto; order: 0; }
+body.mobile.land .prep button { white-space: nowrap; flex: none; padding: 8px 9px; }
+body.mobile.land #guide { left: auto; right: 6px; width: 300px; }

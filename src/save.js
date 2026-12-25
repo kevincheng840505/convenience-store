@@ -1,6 +1,6 @@
 // 存檔：序列化、驗證、版本升級、損毀備份（不碰 DOM，storage 由外面傳進來，可以直接用 node 測試）
 import { PROD, PRODUCTS, FIXTURES, DISTRICTS, TRAITS, WEATHER, DIFFICULTY, CUSTOMER_TYPES, CAT_NAMES, QUEST_TEMPLATES, ACHIEVEMENTS, FESTIVALS, COINS, DECOR, DECOR_RULES, SIGN_COLORS, UNIFORMS, BRAND_LEVELS, STORE_LEVELS,
-  SPECIALTIES, RARITY, HALL_MAX, BUYOUT_RULES, STAMP_RULES, CHALLENGE_GOALS } from './data.js';
+  SPECIALTIES, RARITY, HALL_MAX, BUYOUT_RULES, STAMP_RULES, CHALLENGE_GOALS, PROMOS } from './data.js';
 import { fillDefaults, fillPhase2, checkAchievements, blankTotals, DEPART_WHY, DEPART_MAX } from './progress.js';
 import { CITIES, HOME_CITY, tagHomeLot } from './cities.js';
 
@@ -154,6 +154,7 @@ export function validate(s) {
   s.rival.stores.forEach(r => need(isObj(r) && lotIds.has(r.lotId) && num(r.rep) && num(r.price) && num(r.weak), '對手店面'));
   uniq([...s.stores, ...s.rival.stores].map(x => x.lotId), '地塊佔用');
   uniq(s.stores.map(st => st.manager).filter(Boolean), '店長（一個人只能當一家店的店長）');
+  need(typeof s.autoStock === 'boolean' && intMap(s.promoLast, PROMOS) && (s.promo === null || (isObj(s.promo) && typeof s.promo.id === 'string' && has(PROMOS, s.promo.id) && num(s.promo.k) && s.promo.k > 0 && s.promo.k <= 1 && int(s.promo.cost, 0))), '宣傳活動');
   need(Array.isArray(s.buyouts) && s.buyouts.length <= BUYOUT_RULES.max && s.buyouts.every(b => isObj(b) && lotIds.has(b.lotId) && int(b.until, 0) && int(b.price, 1)), '收購機會');
   checkProgress(s);
   return s;

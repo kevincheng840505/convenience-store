@@ -82,6 +82,7 @@ export function fillPhase3(s) {
   if (!Array.isArray(s.buyouts)) s.buyouts = [];
   if (s.totals && !Number.isFinite(s.totals.questCash)) s.totals.questCash = 0;
   if (s.stamps) fillStamps(s);
+  s.promo ??= null; s.promoLast ??= {}; s.autoStock ??= false; // 宣傳活動、自動補貨（舊存檔沒有）
   return s;
 }
 

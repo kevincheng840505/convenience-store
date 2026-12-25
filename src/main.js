@@ -2,7 +2,7 @@
 import * as G from './sim.js';
 import { CUSTOMER_TYPES, PRODUCTS, PROD, FIXTURES, CAT_NAMES, DISTRICTS, TRAITS, SHIFTS, MIN_WAGE, WEATHER, DIFFICULTY, RIVAL_NAME, TIER_MULT, ACHIEVEMENTS, QUEST_TEMPLATES,
   COINS, DECOR, DECOR_RULES, SIGN_COLORS, UNIFORMS, LEVEL_BONUS,
-  SERVICES, SERVICE_RULES, SPECIALTIES, JOB_ADS, MANAGER_RULES, RETIRE_WEEKS, DISTRICT_TITLES, DISTRICT_TITLE_RULES, STAMP_RULES, CHALLENGE_GOALS, CHALLENGE_RULES, TUTORIAL, COIN_EXCHANGE, BUYOUT_RULES } from './data.js';
+  SERVICES, SERVICE_RULES, SPECIALTIES, JOB_ADS, MANAGER_RULES, RETIRE_WEEKS, DISTRICT_TITLES, DISTRICT_TITLE_RULES, STAMP_RULES, CHALLENGE_GOALS, CHALLENGE_RULES, TUTORIAL, COIN_EXCHANGE, BUYOUT_RULES, PROMOS, PROMO_RULES } from './data.js';
 import { ATTRIBUTION } from './tiles.js';
 import { CITIES, CITY_IDS, HOME_CITY, landmarksOf, nearestCell, TAIWAN_OUTLINE, UNLOCK_RESERVE, overviewXY } from './cities.js';
 import { World, heatFromReplay } from './render3d.js';
@@ -11,6 +11,7 @@ import { serialize, parseSave, loadSave, corruptKeys } from './save.js';
 import * as M from './meta.js';
 import * as SL from './slots.js';
 import * as CH from './challenge.js';
+import * as SND from './sound.js';
 
 const QUALITY = 'xiangkou-3d-quality';
 let S = null;
@@ -44,7 +45,10 @@ function metaTrack(event, n = 1) {
 // 真實日期的氛圍（現實 12 月～1/7）：只換外觀（燈飾、配色），經營數字只看遊戲內的月份
 const REAL = G.realSeason();
 document.body.classList.toggle('winter', REAL.winter);
+// 教學還沒做完、也還沒開過張：簽到、挑戰、節慶這些先收起來，等玩過一輪再出現
+const rookie = () => !!S && !S.challenge && !S.tutorial.done && S.day === 0;
 function seasonNotice() {
+  if (rookie()) return;
   if (!M.seasonNotice(META, REAL.key)) return; metaSave();
   modal('❄️ 冬季氛圍', `<p>現實世界現在是 <b>${REAL.label}</b>，店門口和城市裡的店都掛上了燈串。</p>
     <p class="hint">這只是外觀，跟著<b>真實日期</b>；冬至、聖誕、跨年的<b>商品加成、人流、季節任務</b>只看<b>遊戲內的月份與週次</b>（12 月第 3 週冬至、第 4 週聖誕、1 月第 1 週跨年）。</p>`);
@@ -67,7 +71,12 @@ function downloadBlob(name, blob) {
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name;
   document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
-function toast(m) { const d = document.createElement('div'); d.className = 'toast'; d.textContent = m; document.body.appendChild(d); setTimeout(() => { d.style.opacity = 0; setTimeout(() => d.remove(), 350); }, 1900); }
+// 訊息排成一疊（最多三則），連著來也不會互相蓋住
+function toast(m) {
+  let box = $('#toasts'); if (!box) { box = document.createElement('div'); box.id = 'toasts'; box.setAttribute('role', 'status'); document.body.appendChild(box); }
+  const d = document.createElement('div'); d.className = 'toast'; d.textContent = m; box.appendChild(d); while (box.children.length > 3) box.firstChild.remove();
+  setTimeout(() => { d.style.opacity = 0; setTimeout(() => d.remove(), 350); }, 1900);
+}
 function act(err, ok) { if (err) toast('⚠️ ' + err); else if (ok) toast(ok); refresh(); save(); }
 const store = () => S.stores[ui.sel] || S.stores[0];
 
@@ -232,7 +241,7 @@ function title() {
     G.seed((Date.now() ^ (Math.random() * 2 ** 31)) >>> 0);
     S = G.newGame(brand, ui.diff); ui.sel = 0; ui.lot = null; ui.spot = null; ui.picks = []; ui.replays = {};
     $('#modal').classList.remove('show'); save(); showCity();
-    modal('阿福伯', `<p>少年仔，我是在<b>台北</b>住了四十年的<b>阿福伯</b>。</p><p>先在台北站穩腳步，品牌做大了再進軍新北、桃園、台中、台南、高雄。</p><p>先在地圖上<b>點一塊地</b>，我幫你看看那裡是什麼樣的客人。工地旁、學區、商辦區、高級住宅區、郊區……客人完全不一樣喔！</p><p class="hint">藍色招牌的是${RIVAL_NAME}，別開在它隔壁。</p>`).then(seasonNotice);
+    modal('阿福伯', `<p>少年仔，我是在<b>台北</b>住了四十年的<b>阿福伯</b>。在地圖上<b>點一條街邊</b>，我幫你看看那裡是什麼樣的客人。</p><p class="hint">藍色招牌的是${RIVAL_NAME}，別開在它隔壁。</p>`, [{ t: '去找地方', primary: true }]);
   };
   if (has) { $('#cont').onclick = () => resume(has); $('#export').onclick = () => download(`巷口便利王-${has.year}年${has.month}月第${has.week}週.json`, serialize(has)); }
   if ($('#getBad')) $('#getBad').onclick = () => download('巷口便利王-損毀存檔.json', saved.status === 'corrupt' ? saved.raw : localStorage.getItem(bad[bad.length - 1]));
@@ -290,7 +299,7 @@ function headerHtml() {
   const W = WEATHER[S.weather]; const fs = G.activeFestivals(S); const B = G.brandLevelInfo(S); const C = CITIES[S.cities.current];
   const wx = `${W.icon} ${W.name}${fs.map(f => `・${f.icon}${f.name}`).join('')}`; const signed = META.last === M.dateKey();
   const pick = S.stores.length > 1 || (S.stores.length && !ui.mobile) ? `<select id="pickStore" aria-label="選擇店面">${S.stores.map((st, i) => `<option value="${i}" ${i === ui.sel ? 'selected' : ''}>${esc(G.storeName(S, st))}</option>`).join('')}</select>` : '';
-  const daily = S.challenge ? '' : `<button id="daily" title="每日簽到與每日任務（只給裝飾點）">📅 簽到${signed ? '' : ' <i class="dot"></i>'} 🔥${M.streakNow(META, M.dateKey())}</button>`;
+  const daily = S.challenge || rookie() ? '' : `<button id="daily" title="每日簽到與每日任務（只給裝飾點）">📅 簽到${signed ? '' : ' <i class="dot"></i>'} 🔥${M.streakNow(META, M.dateKey())}</button>`;
   return `<div class="logo">${esc(S.brand)}</div>
     <div class="when">${G.dateText(S)}<small>${wx}</small></div>
     <div class="cash ${S.cash < 0 ? 'low' : ''}" title="現金">${money(S.cash)}</div>
@@ -300,10 +309,10 @@ function headerHtml() {
     <div class="sp"></div>
     <div class="seg"><button id="toCity" class="${ui.view === 'city' ? 'on' : ''}" title="目前城市：${C.name}">地圖</button>${S.stores.length ? `<button id="toStore" class="${ui.view === 'store' ? 'on' : ''}">店內</button>` : ''}</div>
     ${ui.mobile ? '' : pick + daily}
-    <button id="menu" aria-label="更多功能" aria-expanded="false">☰${ui.mobile && !signed && !S.challenge ? ' <i class="dot"></i>' : ''}</button>
+    <button id="menu" aria-label="更多功能" aria-expanded="false">☰${ui.mobile && daily && !signed ? ' <i class="dot"></i>' : ''}</button>
     <div class="more"><div class="stat">${ui.mobile ? `<b>${esc(S.brand)}</b>・` : ''}Lv ${B.lv} ${B.title}<br>${S.stores.length} 家店・${S.staff.length} 位店員<br>${wx}</div>
-    ${ui.mobile ? pick + daily : ''}${S.challenge ? '<button id="chQuit" title="放棄這次挑戰，回主存檔">🏳️ 結束挑戰</button>' : `<button id="chal" title="每週挑戰：照真實週次，大家同一個題目，成績記在本機排行榜">🏁 挑戰</button><button id="shop" title="裝飾商店：用裝飾點、雪花幣、福袋券換裝飾與外觀">🛍️ 裝飾</button><button id="overview2" title="台灣概覽：切換或解鎖城市">🗺️ 換城市</button>`}
-    <button id="quality" title="低畫質：關閉陰影與櫃內燈光，舊電腦或手機比較順">畫質：${W3.quality === 'low' ? '低' : '高'}</button><button id="share" title="下載一張經營成績分享圖（PNG）">📸 分享</button><button id="help">說明</button><button id="home">回標題</button></div>`;
+    ${ui.mobile ? pick + daily : ''}${S.challenge ? '<button id="chQuit" title="放棄這次挑戰，回主存檔">🏳️ 結束挑戰</button>' : rookie() ? '' : `<button id="chal" title="每週挑戰：照真實週次，大家同一個題目，成績記在本機排行榜">🏁 挑戰</button><button id="shop" title="裝飾商店：用裝飾點、雪花幣、福袋券換裝飾與外觀">🛍️ 裝飾</button><button id="overview2" title="台灣概覽：切換或解鎖城市">🗺️ 換城市</button>`}
+    <button id="quality" title="低畫質：關閉陰影、降低解析度，舊電腦或手機比較順">畫質：${W3.quality === 'low' ? '低' : '高'}</button><button id="sound" aria-pressed="${SND.soundOn()}">音效：${SND.soundOn() ? '開' : '關'}</button><button id="share" title="下載一張經營成績分享圖（PNG）">📸 分享</button><button id="help">說明</button><button id="home">回標題</button></div>`;
 }
 function bindHeader() {
   $('#menu').onclick = (e) => { e.stopPropagation(); $('#menu').setAttribute('aria-expanded', document.body.classList.toggle('menu-open')); };
@@ -315,6 +324,7 @@ function bindHeader() {
     try { localStorage.setItem(QUALITY, W3.quality); } catch (e) { /* 記不住就算了 */ }
     $('#quality').textContent = `畫質：${W3.quality === 'low' ? '低' : '高'}`;
   };
+  $('#sound').onclick = () => { SND.setSound(!SND.soundOn()); $('#sound').textContent = `音效：${SND.soundOn() ? '開' : '關'}`; $('#sound').setAttribute('aria-pressed', SND.soundOn()); };
   $('#help').onclick = help;
   $('#share').onclick = shareImage;
   if ($('#overview2')) $('#overview2').onclick = () => !ui.running && overviewModal();
@@ -365,10 +375,7 @@ function bindTools(el, st) {
   if ($('#rot')) $('#rot').onclick = () => { ui.tool.rot = (ui.tool.rot + 1) % 4; W3.setTool(ui.tool); renderTools(); };
   if ($('#cancelTool')) $('#cancelTool').onclick = () => { setTool(null); refresh(); };
   if ($('#placeHere')) $('#placeHere').onclick = () => { W3.handlers.place(ui.tool); renderTools(); };
-  $('#tpl').onclick = async () => {
-    if (st.fixtures.length && await modal('套用建議配置', '會把目前的設備全部退掉（全額退費），換成阿福伯建議的配置。', [{ t: '取消' }, { t: '套用', primary: true }]) !== 1) return;
-    const r = G.applyTemplate(S, st); ui.fix = null; save(); redrawStore(); act(null, r.ok ? '擺好了！記得排班和進貨' : '擺好了，但還有問題要處理');
-  };
+  $('#tpl').onclick = () => applyTemplate(st);
   $('#heat').onclick = () => { if (!ui.replays[st.id]) return toast('營業過一天才有動線資料'); ui.heat = !ui.heat; redrawStore(); refresh(); };
 }
 
@@ -606,7 +613,7 @@ function stockPanel() {
   const cats = [...new Set(PRODUCTS.map(p => p.cat))];
   return `${seasonStockBox()}<h3>📦 共用倉庫</h3>
     <div class="row">${G.fmt(used)} / ${G.fmt(S.whCap)} <span class="bar" style="width:140px"><i style="width:${used / S.whCap * 100}%"></i></span><button class="small" id="whup">擴建 +3000（${G.fmt(G.whUpCost(S))}）</button></div>
-    <div class="row"><button class="primary" id="auto">🚚 一鍵補貨</button><span class="hint">所有分店共用。建議量 ≈ 上次賣量＋缺貨，並考慮天氣節慶。鮮食每天會壞 35%，熱食打烊就丟。</span></div>
+    <div class="row"><button class="primary" id="auto">🚚 一鍵補貨</button><label class="check"><input type="checkbox" id="autoStock" ${S.autoStock ? 'checked' : ''}> 每週開門前自動補貨</label></div><div class="row"><span class="hint">所有分店共用。建議量 ≈ 上次賣量＋缺貨，並考慮天氣節慶。鮮食每天會壞 35%，熱食打烊就丟。</span></div>
     <table class="grid"><tr><th class="l">商品</th><th>進價</th><th>倉庫</th><th>上次賣</th><th>缺貨</th><th class="l">進貨</th></tr>
     ${cats.map(c => `<tr><td class="l" colspan="6"><span class="chip">${CAT_NAMES[c]}</span></td></tr>` + PRODUCTS.filter(p => p.cat === c && stockVisible(p, sold)).map(p => stockRow(p, sold.has(p.id))).join('')).join('')}</table>
     <p class="hint">🎐 季節商品只有當季進得到貨，擺在架上會吸引客人特地來買；過季商品不顯示，除非架上或倉庫還有。</p>`;
@@ -674,6 +681,7 @@ function staffPanel() {
   const sh = st.schedule.map((ids, i) => shiftCard(st, ids, i)).join('');
   return `<h3>👥 ${esc(G.storeName(S, st))} 排班</h3>
     <div class="shiftgrid">${sh}</div>
+    ${st.schedule.some(x => !x.length) ? '<div class="row"><button class="primary" id="autoStaff">幫我排班</button><span class="hint">空的班次先排有空的員工，不夠就錄取應徵者裡最好的。</span></div>' : ''}
     <p class="hint">一班最多 3 人；人數決定能開幾台收銀機，也決定補貨速度。同一個人排兩班會很累、心情大跌。心情太差、薪水低於期望，或被對手挖角，店員都可能離職。</p>
     ${managerBox(st)}
     <div class="subtabs">${[['team', `員工（${S.staff.length}）`], ['hire', `應徵者（${S.candidates.length}）`], ['hall', `🏛️ 名人堂（${S.hallOfFame.length}）`], ['departed', `📜 離職（${S.departed.length}）`]].map(([k, n]) => `<button class="small ${ui.staffView === k ? 'on' : ''}" data-sv="${k}">${n}</button>`).join('')}</div>
@@ -814,7 +822,7 @@ function renderBanner() {
   B.active.forEach(f => rows.push(`<div><b>${f.icon} ${f.name}週</b>${f.traffic !== 1 ? `・人流 ×${f.traffic}` : ''}・熱賣 ${f.items.slice(0, 4).map(i => `${i.name}×${i.x}${i.seasonal ? (i.buyable ? '🎐' : '') : ''}`).join('、')}${f.coin ? `・季節任務送 ${f.coin.icon}${f.coin.name}` : ''} ${go}</div>`));
   if (!B.active.length && B.next && B.next.weeksAway <= 2) rows.push(`<div>⏳ 下個活動：${B.next.f.icon} <b>${B.next.f.name}</b>（遊戲 ${B.next.month} 月第 ${B.next.week} 週，還有 ${B.next.weeksAway} 週）— 先備好季節商品 ${S.stores.length ? '<button class="small" data-bn="stock">去進貨</button>' : ''}</div>`);
   if (REAL.winter) rows.push(`<div class="hint">❄️ ${REAL.label}・現實日期的冬季燈飾只是外觀；節慶加成看遊戲內月份</div>`);
-  const off = ui.bannerOff === S.day || ui.running;
+  const off = ui.bannerOff === S.day || ui.running || rookie();
   el.classList.toggle('hidden', !rows.length || off);
   el.innerHTML = rows.join('') + '<button class="small x" id="bnClose" aria-label="收起活動資訊">✕</button>';
   el.querySelectorAll('[data-bn]').forEach(b => b.onclick = () => { ui.tab = b.dataset.bn; ui.sheet = true; if (ui.view !== 'store') showStore(); else refresh(); });
@@ -976,6 +984,17 @@ async function finishChallenge() {
 }
 
 // ---------- 新手教學：阿福伯一步一步帶（可跳過） ----------
+// 不想一格一格來的人，阿福伯可以代勞；之後都還能改
+const GUIDE_DO = {
+  fixture: ['幫我擺好', () => { if (ui.view !== 'store') showStore(); applyTemplate(); }],
+  staff: ['幫我排班', () => { autoStaff(store()); if (ui.view === 'store') showStore(); }],
+  stock: ['幫我進貨', () => autoBuyNow()],
+};
+async function applyTemplate(st = store()) {
+  if (st.fixtures.length && await modal('套用建議配置', '會把目前的設備全部退掉（全額退費），換成阿福伯建議的配置。', [{ t: '取消' }, { t: '套用', primary: true }]) !== 1) return;
+  const r = G.applyTemplate(S, st); ui.fix = null; save(); redrawStore(); act(null, r.ok ? '擺好了！記得排班和進貨' : '擺好了，但還有問題要處理');
+}
+function autoBuyNow() { const r = G.autoBuy(S); if (r.spent) { metaTrack('buy'); SND.play('buy'); } act(r.msg, r.spent ? `🚚 進貨花了 ${money(r.spent)}` : '目前不用補貨'); }
 function renderGuide() {
   let el = $('#guide');
   if (!el) { el = document.createElement('div'); el.id = 'guide'; el.className = 'float'; $('#stage').appendChild(el); }
@@ -986,7 +1005,8 @@ function renderGuide() {
   if (!step || ui.running) { el.classList.add('hidden'); return; }
   el.classList.remove('hidden');
   el.innerHTML = `<div class="who">👴 阿福伯 <span class="hint">教學 ${S.tutorial.step + 1}/${TUTORIAL.length}・${step.title}</span></div><div>${esc(step.line)}</div>
-    <div class="row"><span class="hint">完成每一步裝飾點 +${step.reward}</span><button class="small" id="tutSkip">跳過教學</button></div>`;
+    <div class="row">${GUIDE_DO[step.id] ? `<button class="small primary" id="tutDo">${GUIDE_DO[step.id][0]}</button>` : ''}<span class="sp"></span><button class="small" id="tutSkip">跳過教學</button></div>`;
+  if ($('#tutDo')) $('#tutDo').onclick = () => GUIDE_DO[step.id][1]();
   $('#tutSkip').onclick = async () => { if (await modal('跳過教學', '之後不會再出現（也不會補發教學獎勵）。確定跳過嗎？', [{ t: '取消' }, { t: '跳過', primary: true }]) === 1) { G.skipTutorial(S); save(); } refresh(); };
 }
 
@@ -1021,7 +1041,8 @@ function bindFixture(b, st) {
 }
 function bindStock(b) {
   b.querySelectorAll('[data-buy]').forEach(x => x.onclick = () => { const e = G.buy(S, x.dataset.buy, +x.dataset.q); if (!e) metaTrack('buy'); act(e); });
-  if ($('#auto')) $('#auto').onclick = () => { const r = G.autoBuy(S); if (r.spent) metaTrack('buy'); act(r.msg, r.spent ? `🚚 進貨花了 ${money(r.spent)}` : '目前不用補貨'); };
+  if ($('#auto')) $('#auto').onclick = autoBuyNow;
+  if ($('#autoStock')) $('#autoStock').onchange = (e) => { S.autoStock = e.target.checked; act(null, S.autoStock ? '🚚 之後開門前會自動補貨' : '自動補貨關掉了'); };
   if ($('#whup')) $('#whup').onclick = () => act(G.upgradeWarehouse(S), '倉庫擴建完成');
 }
 function bindPrice(b, st) {
@@ -1031,6 +1052,7 @@ function bindPrice(b, st) {
 }
 function bindStaff(b, st) {
   const staffAct = (e, ok) => { if (!e) metaTrack('staff'); act(e, ok); };
+  if ($('#autoStaff')) $('#autoStaff').onclick = () => { autoStaff(st); rebuild3d(); };
   b.querySelectorAll('[data-shift]').forEach(s => s.onchange = () => { if (s.value) staffAct(G.toggleShift(S, st, +s.dataset.shift, s.value)); });
   b.querySelectorAll('[data-unshift]').forEach(x => x.onclick = () => staffAct(G.toggleShift(S, st, +x.dataset.unshift, x.dataset.p)));
   b.querySelectorAll('[data-wage]').forEach(i => i.onchange = () => { const p = S.staff.find(q => q.id === i.dataset.wage); p.wage = Math.max(MIN_WAGE, Math.round(+i.value || p.wage)); staffAct(null, `${p.name} 時薪調成 $${p.wage}`); });
@@ -1048,6 +1070,26 @@ function bindStaff(b, st) {
   });
 }
 
+function autoStaff(st) {
+  const r = G.autoStaff(S, st); metaTrack('staff');
+  act(r.left ? `還有 ${r.left} 班沒人，去「應徵者」刊登徵才` : null, r.hired ? `錄取了 ${r.hired} 個人，三班都排好了` : '三班都排好了');
+}
+
+// ---------- 宣傳活動 ----------
+function promoModal() {
+  const cur = S.promo?.id;
+  const card = ([id, A]) => {
+    const why = G.promoBlock(S, id), locked = S.stores.length < A.stores, tired = !G.promoFresh(S, id);
+    return `<div class="card promo ${cur === id ? 'on' : ''} ${locked ? 'locked' : ''}"><div><b>${A.icon} ${A.name}</b>${tired ? ' <span class="tag">最近辦過，效果剩一半</span>' : ''}<br><span class="hint">${A.desc}</span></div>
+      ${cur === id ? '<button class="small" data-promo="">取消</button>' : `<button class="small" data-promo="${id}" ${why ? 'disabled' : ''}>${locked ? why : money(G.promoCost(S, id))}</button>`}</div>`;
+  };
+  modal('📣 這週要辦什麼活動？', `<p class="hint">一次辦一檔，只管下一個營業週，所有分店一起辦。店越多，能辦的越多。同一檔 ${PROMO_RULES.tired} 週內再辦，效果剩一半。</p>${Object.entries(PROMOS).map(card).join('')}`, [{ t: '好', primary: true }]).then(() => refresh());
+  $('#modal').querySelectorAll('[data-promo]').forEach(b => b.onclick = () => {
+    if (b.dataset.promo) { const e = G.startPromo(S, b.dataset.promo); if (e) return toast('⚠️ ' + e); SND.play('buy'); } else G.cancelPromo(S);
+    save(); promoModal();
+  });
+}
+
 // ---------- 下方：營業 ----------
 // 開門前的提醒
 function openingWarnings() {
@@ -1057,7 +1099,7 @@ function openingWarnings() {
     const empty = st.schedule.map((sh, i) => sh.length ? null : SHIFTS[i].name).filter(Boolean);
     if (empty.length) warns.push(`${G.storeName(S, st).split('（')[0]}：${empty.join('、')}沒人`);
   });
-  if (G.whUsed(S) === 0 && S.stores.every(st => st.fixtures.every(f => f.stock.every(n => !n)))) warns.push('倉庫是空的，記得進貨');
+  if (G.whUsed(S) === 0 && !S.autoStock && S.stores.every(st => st.fixtures.every(f => f.stock.every(n => !n)))) warns.push('倉庫是空的，記得進貨');
   return warns;
 }
 function renderBottom() {
@@ -1066,9 +1108,12 @@ function renderBottom() {
   const warns = openingWarnings();
   el.innerHTML = `<div class="clock" id="clock">06:00</div>
     <button class="primary go" id="go" ${ui.running || S.gameOver ? 'disabled' : ''}>${ui.running ? '營業中…' : '▶ 開始營業'}</button>
-    <span class="speeds">${[1, 3, 10].map(v => `<button class="small ${ui.speed === v ? 'on' : ''}" data-speed="${v}">${v}x</button>`).join('')}<button class="small" data-speed="skip">跳過</button></span>
+    ${ui.running ? '' : `<span class="prep"><button class="small ${S.promo ? 'on' : ''}" id="promo">📣 ${S.promo ? PROMOS[S.promo.id].name : '辦活動'}</button><button class="small ${S.autoStock ? 'on' : ''}" id="autoTog" aria-pressed="${S.autoStock}">🚚 自動補貨${S.autoStock ? '開' : '關'}</button></span>`}
+    <span class="speeds ${ui.running ? '' : 'hidden'}">${[1, 3, 10].map(v => `<button class="small ${ui.speed === v ? 'on' : ''}" data-speed="${v}">${v}x</button>`).join('')}<button class="small" data-speed="skip">跳過</button></span>
     <div class="info" id="live">${warns.length ? warns.slice(0, 3).map(w => `<span class="neg">⚠ ${esc(w)}</span>`).join('<br>') : '<span class="pos">準備好了，開門吧！</span>'}</div>`;
   $('#go').onclick = startDay;
+  if ($('#promo')) $('#promo').onclick = promoModal;
+  if ($('#autoTog')) $('#autoTog').onclick = () => { S.autoStock = !S.autoStock; act(null, S.autoStock ? '🚚 之後開門前會自動補貨' : '自動補貨關掉了'); };
   el.querySelectorAll('[data-speed]').forEach(b => b.onclick = () => { ui.speed = b.dataset.speed === 'skip' ? 'skip' : +b.dataset.speed; if (ui.speed !== 'skip') el.querySelectorAll('[data-speed]').forEach(x => x.classList.toggle('on', x === b)); });
 }
 
@@ -1078,17 +1123,21 @@ async function startDay() {
   if (bad.length && await modal('出發前確認', `<p>有店還沒準備好：</p><ul>${bad.map(st => `<li>${esc(G.storeName(S, st))}</li>`).join('')}</ul><p class="hint">沒排班的時段會關門，配置有問題的設備不會賣東西。</p>`, [{ t: '回去處理' }, { t: '照樣開門', primary: true }]) !== 1) return;
   setTool(null);
   const lv0 = G.brandLevel(S);
-  const { report, month, replays } = G.simulateDay(S);
+  const auto = G.autoRestock(S); if (auto?.spent) metaTrack('buy');
+  const { report, month, replays } = G.simulateDay(S); report.auto = auto;
   if (S.challenge) CH.updateScore(S, report);
   ui.replays = replays; save(); autoBackup(); metaTrack('week');
   if (ui.view !== 'store') showStore();
   ui.running = true; if (ui.mobile) ui.sheet = false; if (ui.speed === 'skip') ui.speed = 1; refresh();
   const st = store(); const rp = replays[st.id]; const R = report.stores.find(r => r.id === st.id);
   W3.showStore(S, st); W3.renderFixtures([]); W3.updateStock(rp.snapshots[0].stock);
+  SND.play('open'); const heard = { in: 0, out: 0 }; // 客人進門、結帳各響一聲（太密的由 sound.js 擋掉）
+  const enters = rp.customers.map(c => c.t0), pays = rp.customers.filter(c => c.end != null).sort((a, b) => a.end - b.end);
   await new Promise(res => W3.play(rp, {
     speed: () => ui.speed,
     onShift: (sh) => { $('#live').innerHTML = `🕒 ${SHIFTS[sh].name}：${rp.sched[sh].map(p => esc(p.name)).join('、') || '<span class="neg">沒人，鐵門拉下來</span>'}`; },
     onTick: (t) => {
+      if (t < 1440) { while (enters[heard.in] <= t) { heard.in++; SND.play('door'); } while (pays[heard.out]?.end <= t) SND.play(pays[heard.out++].angry ? 'angry' : 'pay'); }
       const h = Math.floor(t / 60 + 6) % 24, m = Math.floor(t % 60);
       $('#clock').textContent = `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
       const done = rp.customers.filter(c => c.end != null && c.end <= t && !c.angry);
@@ -1122,22 +1171,35 @@ function levelUpHtml(r, lv0) {
     ${looks.length ? `<div>🎨 解鎖：${looks.map(([k, c]) => `${k}「${c.name}」`).join('、')}${S.look.sign === 'auto' ? '（招牌設成自動的話已經換上新顏色）' : ''}</div>` : ''}
     ${cities.length ? `<div>🗺️ 品牌等級夠了：${cities.map(c => CITIES[c].name).join('、')}（還要看店數與現金，到 🇹🇼 台灣概覽看）</div>` : ''}</div>`;
 }
+// 報告裡的問題直接附一顆按鈕：按了就關掉報告、打開該去的分頁
+const fixBtn = (tab, label, view = '') => `<button class="small" data-fixit="${tab}" data-view="${view}">${label}</button>`;
+function bindFixits() {
+  const m = $('#modal'), foot = () => m.querySelector('.foot button:last-child').click();
+  m.querySelectorAll('[data-fixit]').forEach(b => b.onclick = () => { ui.tab = b.dataset.fixit; ui.sheet = true; if (b.dataset.view) ui.staffView = b.dataset.view; foot(); });
+  if ($('#fixAuto')) $('#fixAuto').onclick = () => { S.autoStock = true; save(); toast('🚚 之後開門前會自動補貨'); $('#fixAuto').remove(); };
+}
 async function dayReport(r, R, lv0 = G.brandLevel(S)) {
+  SND.play(r.profit < 0 ? 'bad' : 'good');
   const tot = { cust: 0, served: 0 }; const mood = {};
   r.stores.forEach(s => { tot.cust += s.cust; tot.served += s.served; Object.entries(s.mood).forEach(([k, v]) => mood[k] = (mood[k] || 0) + v); });
   const top = Object.entries(S.lastSold).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([k, v]) => `${PROD[k].name} ${v}`).join('、');
   const miss = Object.entries(S.lastMissed).filter(e => e[1] >= 5).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([k, v]) => `${PROD[k].name}（${v}）`).join('、');
-  await modal(`${r.date} 營業報告`, `${receipt(esc(S.brand), '收銀日報・一天代表一週', `<div class="kv">
+  const want = {}; r.stores.forEach(s => { for (const k in s.notSold) want[k] = (want[k] || 0) + s.notSold[k]; });
+  const wish = Object.entries(want).filter(([k, v]) => v >= 8 && G.inSeason(k, S.month)).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, v]) => `${PROD[k].name}（${v}）`).join('、');
+  const done = modal(`${r.date} 營業報告`, `${receipt(esc(S.brand), '收銀日報・一天代表一週', `<div class="kv">
     <div>天氣</div><div>${WEATHER[r.weather].icon} ${WEATHER[r.weather].name}${r.fest ? `・🎊${r.fest}` : ''}</div>
+    ${r.promo ? `<div>宣傳活動</div><div>${PROMOS[r.promo].icon} ${PROMOS[r.promo].name}</div>` : ''}${r.auto?.spent ? `<div>開門前自動補貨</div><div>${money(r.auto.spent)}${r.auto.msg ? `（${r.auto.msg}，沒補完）` : ''}</div>` : ''}
     <div>一天來客／結帳</div><div>${G.fmt(tot.cust)}／${G.fmt(tot.served)}</div>
     <div>本週營業額（×7 天）</div><div>${money(r.rev)}</div><div>商品成本</div><div>-${money(r.cogs)}</div><div>薪水</div><div>-${money(r.wages)}</div><div>報廢</div><div>-${money(r.spoil)}</div>
     <div class="total"><b>本週淨利（不含房租）</b></div><div class="total"><b class="${r.profit < 0 ? 'neg' : 'pos'}">${money(r.profit)}</b></div></div>`)}
     <h4>客人反應</h4>${Object.entries(mood).map(([k, v]) => `<span class="tag">${MOOD[k]} ${v}</span>`).join('')}
     ${r.stores.length > 1 ? `<table class="grid" style="margin-top:8px"><tr><th class="l">店</th><th>來客</th><th>營收/天</th><th>口碑</th></tr>${r.stores.map(s => `<tr><td class="l">${esc(s.name)}</td><td>${s.cust}</td><td>${money(s.rev)}</td><td class="${s.repDelta < 0 ? 'neg' : 'pos'}">${s.repDelta >= 0 ? '+' : ''}${s.repDelta.toFixed(1)}</td></tr>`).join('')}</table>` : ''}
-    <p>🔥 熱賣：${top || '—'}</p>${miss ? `<p class="neg">📭 缺貨：${miss}（多進貨、多一格陳列，或請細心的人補貨）</p>` : ''}
-    ${R && R.mood.angry > R.cust * 0.08 ? '<p class="neg">💢 很多人排太久走掉了：多一台櫃台、多排一個人，或找速度快的店員。</p>' : ''}
+    <p>🔥 熱賣：${top || '—'}</p>${miss ? `<p class="neg">📭 缺貨：${miss}（多進貨、多一格陳列，或請細心的人補貨）<br>${S.autoStock ? '' : '<button class="small" id="fixAuto">🚚 以後自動補貨</button> '}${fixBtn('stock', '去進貨')}</p>` : ''}
+    ${R && R.mood.angry > R.cust * 0.08 ? '<p class="neg">💢 很多人排太久走掉了：多一台櫃台、多排一個人，或找速度快的店員。<br>' + fixBtn('staff', '去排班', 'team') + '</p>' : ''}
+    ${wish ? `<p>🙋 客人想買但你沒賣：${wish}<br>${fixBtn('fixture', '去改陳列')}</p>` : ''}
     ${levelUpHtml(r, lv0)}
-    ${r.events.filter(e => !r.levelUps?.some(u => u.text === e)).map(e => `<p>${esc(e)}</p>`).join('')}`, [{ t: '下一週', primary: true }]);
+    ${r.events.filter(e => !r.levelUps?.some(u => u.text === e)).map(e => `<p>${esc(e)}</p>`).join('')}${r.events.some(e => /心情很差|辭呈|不做了|挖走/.test(e)) ? `<p>${fixBtn('staff', '去看員工', 'team')}</p>` : ''}`, [{ t: '下一週', primary: true }]);
+  bindFixits(); await done;
 }
 // 月報：這個月的錢少在哪裡（來客／缺貨／排隊／報廢）
 function causeTable(c) {
@@ -1166,6 +1228,8 @@ function help() {
     <b>員工</b>：體力（連班、大夜）、速度（結帳）、親和（口碑、客人耐心）、細心（補貨），還有各自的個性。薪水低、太累、店裡口碑差會讓心情變差，心情太差就會離職（會先預警一週）。<br>
     <b>排隊</b>：一台櫃台一台收銀機，同時段有幾個店員就開幾台；上班族最沒耐心。<br>
     <b>進貨</b>：所有店共用一個倉庫。鮮食會壞、熱食打烊就丟。🎐 季節商品只有當季進得到貨，擺出來會吸引客人特地來買。<br>
+    <b>自動補貨</b>：打開之後每週開門前自動補到建議量；月底那週會先把房租留下來。<br>
+    <b>宣傳活動</b>：開門前可以辦一檔活動，從發傳單到電視廣告，分店越多能辦的越多；同一檔連著辦效果會變差。<br>
     <b>任務</b>：每週 3 個週任務、每月 1 個月任務，完成拿現金或口碑、裝飾點。<br>
     <b>圖鑑與成就</b>：記錄每種商品的累計銷量、最佳週、缺貨次數；一個分類全部賣過、達成成就都有稱號，成就另給品牌點數。<br>
     <b>每日簽到</b>：照真實日期，每天簽到和完成小任務拿裝飾點（不給現金）。裝飾點有兩池：這局任務給的、簽到存下來的（跨存檔），介面顯示合計，花的時候先扣這局的。<br>

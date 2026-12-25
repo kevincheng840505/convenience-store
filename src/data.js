@@ -372,9 +372,9 @@ export const CHALLENGE_RULES = { weeks: 4, rewards: [5, 10, 20], boardMax: 10, k
 // ---------- 新手教學（第 3 階段）：阿福伯一步一步帶，可以跳過；每步給一點裝飾點 ----------
 export const TUTORIAL = [
   { id: 'open',    title: '開店',   line: '這是真實的台北街道。拖曳、縮放找地方，點一條街邊的位置，看看阿福伯的評價，然後按「在這裡開總店」。', reward: 3 },
-  { id: 'fixture', title: '擺設備', line: '左邊工具列放收銀櫃台和貨架，不會擺就按「套用建議配置」。熱食台、咖啡機要貼著櫃台。', reward: 3 },
-  { id: 'staff',   title: '排班',   line: '到右邊「員工」錄取幾個人，早班、中班、大夜每一班都至少排一個。', reward: 3 },
-  { id: 'stock',   title: '進貨',   line: '到「進貨」按「🚚 一鍵補貨」，倉庫有貨才能上架。', reward: 3 },
+  { id: 'fixture', title: '擺設備', line: '用工具列放收銀櫃台和貨架，熱食台、咖啡機要貼著櫃台。懶得擺就按「幫我擺好」，之後都能再改。', reward: 3 },
+  { id: 'staff',   title: '排班',   line: '到「員工」分頁錄取幾個人，早班、中班、大夜每一班都至少排一個。也可以按「幫我排班」。', reward: 3 },
+  { id: 'stock',   title: '進貨',   line: '倉庫有貨才能上架。到「進貨」按「🚚 一鍵補貨」，或是按「幫我進貨」。', reward: 3 },
   { id: 'run',     title: '營業',   line: '準備好了！按下方「▶ 開始營業」，看客人進來買東西。', reward: 3 },
   { id: 'report',  title: '看報表', line: '營業完打開「報表」，看看客人反應、缺貨、排隊的情形。', reward: 3 },
   { id: 'price',   title: '調價',   line: '最後到「價格」調一個商品的售價。便宜客人多、貴一點毛利高，自己拿捏。', reward: 3 },
@@ -383,3 +383,15 @@ export const TUTORIAL_DONE_REWARD = 10;
 
 // ---------- 裝飾商店兌換（第 3 階段）：季節代幣換裝飾點（只能用來買外觀；沒有任何付費） ----------
 export const COIN_EXCHANGE = { snow: 3, lucky: 3 }; // 1 枚換幾點裝飾點
+
+// ---------- 宣傳活動（promo.js）：stores＝要有幾家店才能辦；cost＝每家店的費用（flat＝整個連鎖一筆） ----------
+// traffic＝人流加成、byType＝客群加成、boost＝商品想買倍率、price＝結帳價打幾折、rep＝口碑
+export const PROMOS = {
+  flyer:  { name: '發傳單',       icon: '📄', stores: 1, cost: 4000,  traffic: 0.12, desc: '附近的人都收到，來客多一成多' },
+  sale:   { name: '全店九五折',   icon: '🏷️', stores: 1, cost: 1500,  traffic: 0.18, price: 0.95, rep: 1.2, desc: '賺得少一點，換人潮和口碑' },
+  coffee: { name: '咖啡第二杯半價', icon: '☕', stores: 2, cost: 5000,  traffic: 0.06, byType: { office: 0.25 }, boost: { coffee: 1.8, sandwich: 1.3, dessert: 1.4 }, desc: '上班族變多，咖啡和點心賣得好' },
+  points: { name: '集點換公仔',   icon: '🧸', stores: 3, cost: 5000,  traffic: 0.14, byType: { student: 0.2 }, rep: 1.5, desc: '學生愛收集，口碑也會變好' },
+  night:  { name: '宵夜祭',       icon: '🌙', stores: 4, cost: 6000,  traffic: 0.14, boost: { oden: 1.6, noodle: 1.6, beer: 1.6, hotdog: 1.4 }, desc: '關東煮、泡麵、啤酒大賣' },
+  tv:     { name: '電視廣告',     icon: '📺', stores: 5, cost: 50000, flat: true, traffic: 0.28, rep: 1, desc: '整個連鎖一起紅，來客多快三成' },
+};
+export const PROMO_RULES = { tired: 3, tiredK: 0.5 }; // 三週內重複辦同一檔，效果剩一半
