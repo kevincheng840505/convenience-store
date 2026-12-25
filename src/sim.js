@@ -6,7 +6,7 @@ import {
 } from './data.js';
 import { SAVE_VERSION } from './save.js';
 import * as P from './progress.js';
-import { CITIES, HOME_CITY, makeCityLots, unlockCheck } from './cities.js';
+import { CITIES, HOME_CITY, makeCityLots, unlockCheck, lotDist, TRADE_AREA } from './cities.js';
 import { brandLevel, levelTrafficBonus, levelUps } from './levels.js';
 import { activeFestivals, festivalBoost } from './festival.js';
 import { decorBonus } from './shop.js';
@@ -69,8 +69,8 @@ function makeHeap(cmp) {
 // 起始城市台北：用遊戲的亂數產生（每格呼叫次數跟舊版一樣，同一個 seed 的後續亂數序列不變）
 export function makeCity() { return makeCityLots(HOME_CITY, () => rand()); }
 export const lotById = (s, id) => s.lots.find(l => l.id === id);
-// 不同城市的地塊永遠不算相鄰（不會互搶客人）
-export const cheb = (a, b) => (a.city || HOME_CITY) !== (b.city || HOME_CITY) ? Infinity : Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
+// 兩塊地的距離（<= 1 算同一個商圈，會互搶客人），見 cities.js
+export const cheb = lotDist;
 export const lotsIn = (s, cid) => s.lots.filter(l => l.city === cid);
 export const cityOfStore = (s, st) => lotById(s, st.lotId)?.city || HOME_CITY;
 export const storesIn = (s, cid) => s.stores.filter(st => cityOfStore(s, st) === cid);
@@ -155,6 +155,22 @@ export function openStore(s, lotId, cost = null) {
   s.levelSeen.stores[st.id] = 1;
   P.ensureQuests(s);
   P.checkDistrictTitles(s).forEach(m => addLog(s, m));
+  return null;
+}
+// 在真實地圖上選的位置開店：地塊（geo.js 的 lotFromSpot 算出來的）開店成功才寫進存檔。
+// around：附近的空店面，之後對手可能來開在這裡
+export const SPOT_GAP = 40; // 兩家店至少隔幾公尺
+export function spotTaken(s, lot) {
+  const hit = [...s.stores, ...s.rival.stores].map(o => lotById(s, o.lotId)).find(l => lotDist(l, lot) * TRADE_AREA < SPOT_GAP);
+  return hit ? '這裡太靠近已經有的店了，換個位置' : null;
+}
+export function openStoreAt(s, lot, around = []) {
+  const known = lotById(s, lot.id);
+  const err = (lot.city !== s.cities.current && '要先切換到那個城市') || spotTaken(s, lot); if (err) return err;
+  if (!known) s.lots.push(lot);
+  const e = openStore(s, lot.id);
+  if (e) { if (!known) s.lots.pop(); return e; }
+  around.forEach(l => { if (!lotById(s, l.id)) s.lots.push(l); });
   return null;
 }
 // 收購對手關門的舊店：價格含整套設備（免費套用建議配置），口碑從 BUYOUT_RULES.rep 開始（老客人還記得這裡）

@@ -1,11 +1,11 @@
 // 版圖（第 3 階段）：地段稱號（學區王、夜市王……）、城市影響力、對手關門後的收購機會
 // 純函式，只 import data.js 與 cities.js；收購開店的動作在 sim.js（要用到開店、擺設）
 import { DISTRICTS, DISTRICT_TITLES, DISTRICT_TITLE_RULES, BUYOUT_RULES, OPEN_COST } from './data.js';
-import { HOME_CITY } from './cities.js';
+import { HOME_CITY, lotDist } from './cities.js';
 
 const lotOf = (s, id) => s.lots.find(l => l.id === id);
 const cityOf = (l) => l?.city || HOME_CITY;
-const cheb = (a, b) => cityOf(a) !== cityOf(b) ? Infinity : Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
+const cheb = lotDist;
 
 // ---------- 地段稱號 ----------
 // 每種地段：我的店數、大鯨店數、市佔（全台已解鎖城市）

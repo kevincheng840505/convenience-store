@@ -137,7 +137,8 @@ export function validate(s) {
   need(Array.isArray(s.log) && s.log.every(x => typeof x === 'string'), '事件紀錄');
   need(Array.isArray(s.lots) && s.lots.length > 0, '城市');
   s.lots.forEach(l => need(isObj(l) && ID.test(l.id) && int(l.x) && int(l.y) && typeof l.district === 'string' && has(DISTRICTS, l.district) && num(l.traffic) && num(l.rent) && l.rent > 0 && int(l.w, 1) && int(l.d, 1) && typeof l.name === 'string'
-    && typeof l.city === 'string' && has(CITIES, l.city) && str(l.area) && (l.landmark === null || str(l.landmark)), '地塊'));
+    && typeof l.city === 'string' && has(CITIES, l.city) && str(l.area) && (l.landmark === null || str(l.landmark))
+    && (l.real === undefined || (l.real === true && num(l.lat) && num(l.lng) && num(l.rot) && l.lat > 21 && l.lat < 26 && l.lng > 119 && l.lng < 123)), '地塊'));
   uniq(s.lots.map(l => l.id), '地塊編號');
   const C = s.cities;
   need(isObj(C) && Array.isArray(C.unlocked) && C.unlocked.length >= 1 && C.unlocked.every(c => typeof c === 'string' && has(CITIES, c)) && C.unlocked.includes(HOME_CITY) && C.unlocked.includes(C.current), '城市解鎖');
