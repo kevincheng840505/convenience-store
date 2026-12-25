@@ -219,3 +219,10 @@ export function lotDist(a, b) {
   const p = lotGeo(a), q = lotGeo(b); const c = Math.cos((p.lat + q.lat) / 2 * Math.PI / 180);
   return Math.hypot((p.lng - q.lng) * c * 111320, (p.lat - q.lat) * 111320) / TRADE_AREA;
 }
+// 簡易地圖用：真實地圖上的地塊 → 最近的格子（一定在 8 × 6 裡、而且是陸地）
+export function nearestCell(l) {
+  if (!l.real) return { x: l.x, y: l.y };
+  const cid = l.city || HOME_CITY; const c = Math.cos(l.lat * Math.PI / 180); let best = null, bd = Infinity;
+  CITIES[cid].grid.forEach((row, y) => [...row].forEach((ch, x) => { if (!isLand(ch)) return; const g = lotGeo({ x, y, city: cid }); const d = ((g.lng - l.lng) * c) ** 2 + (g.lat - l.lat) ** 2; if (d < bd) { bd = d; best = { x, y }; } }));
+  return best;
+}

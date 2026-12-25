@@ -4,7 +4,7 @@ import { CUSTOMER_TYPES, PRODUCTS, PROD, FIXTURES, CAT_NAMES, DISTRICTS, TRAITS,
   COINS, DECOR, DECOR_RULES, SIGN_COLORS, UNIFORMS, LEVEL_BONUS,
   SERVICES, SERVICE_RULES, SPECIALTIES, JOB_ADS, MANAGER_RULES, RETIRE_WEEKS, DISTRICT_TITLES, DISTRICT_TITLE_RULES, STAMP_RULES, CHALLENGE_GOALS, CHALLENGE_RULES, TUTORIAL, COIN_EXCHANGE, BUYOUT_RULES } from './data.js';
 import { ATTRIBUTION } from './tiles.js';
-import { CITIES, CITY_IDS, HOME_CITY, landmarksOf, TAIWAN_OUTLINE, UNLOCK_RESERVE, overviewXY } from './cities.js';
+import { CITIES, CITY_IDS, HOME_CITY, landmarksOf, nearestCell, TAIWAN_OUTLINE, UNLOCK_RESERVE, overviewXY } from './cities.js';
 import { World, heatFromReplay } from './render3d.js';
 import { nearbyLots } from './geo.js';
 import { serialize, parseSave, loadSave, corruptKeys } from './save.js';
@@ -109,7 +109,7 @@ function initWorld() {
   $('#loading').remove();
   W3.handlers.lot = (id) => {
     ui.lot = id; ui.spot = null; ui.sheet = true; showCity();
-    const l = G.lotById(S, id); if (ui.mobile && l && ui.simpleMap) W3.focus(l.x * 3.2, l.y * 3.2);
+    const l = G.lotById(S, id); if (ui.mobile && l && ui.simpleMap) { const c = nearestCell(l); W3.focus(c.x * 3.2, c.y * 3.2); }
   };
   // 真實地圖：點街上任何一點 → 算出那裡的地段；拉太遠時先飛近
   W3.handlers.spot = async (x, z) => {

@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as Geo from '../src/geo.js';
 import * as G from '../src/sim.js';
-import { CITIES, CITY_IDS, landmarksOf, lotGeo, lotDist } from '../src/cities.js';
+import { CITIES, CITY_IDS, landmarksOf, lotGeo, lotDist, nearestCell } from '../src/cities.js';
 import { DISTRICTS } from '../src/data.js';
 import { serialize, parseSave } from '../src/save.js';
 
@@ -112,4 +112,9 @@ test('舊的格子地塊在真實地圖上：都落在自己城市附近，兩�
   G.seed(1); const s = G.newGame('測試', 'mom'); CITY_IDS.filter(c => c !== 'tpe').forEach(c => G.unlockCity(s, c, { free: true }));
   s.lots.forEach(l => { const g = lotGeo(l), c = CITIES[l.city]; assert.ok(Geo.meters(g, c) < 60000, l.id); });
   const [a, b] = ['0-0', '1-1'].map(id => G.lotById(s, id)); assert.equal(lotDist(a, b), 1);
+});
+
+test('真實地塊在簡易地圖上對應到城市裡的格子', () => {
+  assert.deepEqual(nearestCell({ x: 3, y: 2, city: 'tpe' }), { x: 3, y: 2 });
+  CITY_IDS.forEach(cid => landmarksOf(cid).forEach(m => assert.deepEqual(nearestCell({ real: true, lat: m.lat, lng: m.lng, city: cid }), { x: m.x, y: m.y }, m.name)));
 });

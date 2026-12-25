@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from '../vendor/OrbitControls.js';
 import { FIXTURES, PROD, DISTRICTS, CUSTOMER_TYPES, DECOR } from './data.js';
-import { CITIES, HOME_CITY, GRID_W, GRID_H, WATER, OTHER, landmarksOf, areaCenters, lotIdOf, lotGeo } from './cities.js';
+import { CITIES, HOME_CITY, GRID_W, GRID_H, WATER, OTHER, landmarksOf, areaCenters, lotIdOf, lotGeo, nearestCell } from './cities.js';
 import { DIRS, fixtureSize, accessCells } from './grid.js';
 import { CityMap } from './citymap3d.js';
 
@@ -339,6 +339,8 @@ export class World {
     const sites = [];
     s.stores.forEach(st => { const l = at(st.lotId); if (here(l)) sites.push({ lot: l, kind: 'mine', label: `🏪 ${s.brand}`, color: sc.main, model: this._shopModel(true, st) }); });
     s.rival.stores.forEach(r => { const l = at(r.lotId); if (here(l)) sites.push({ lot: l, kind: 'rival', label: '🐳 大鯨超商', color: '#2f6db5', model: this._shopModel(false) }); });
+    // 對手關門、還能收購的舊店面：對手已經不在名單裡，要另外標出來才點得到
+    s.buyouts.forEach(b => { const l = at(b.lotId); if (b.until >= s.day && here(l) && !sites.some(q => q.lot.id === l.id)) sites.push({ lot: l, kind: 'buyout', label: '🤝 舊店面可收購', color: '#8a6a2a', model: this._shopModel(false) }); });
     if (ghost && !sites.some(q => q.lot.id === ghost.id)) sites.push({ lot: ghost, kind: 'ghost', label: '📌 蓋在這裡？', color: '#e8761a', model: this._shopModel(true) });
     this.map.setSites(sites, areas); this.wake();
   }
@@ -405,7 +407,7 @@ export class World {
     const north = textSprite('▲ 北', { bg: 'rgba(40,60,90,.85)', fg: '#fff', size: 32, scale: 2.4 }); north.position.set(cx, 0.8, -SP * 0.95); this.root.add(north);
     this.lotMeshes = [];
     const sc = this._sign();
-    s.lots.filter(l => (l.city || HOME_CITY) === cid).forEach(l => {
+    s.lots.filter(l => (l.city || HOME_CITY) === cid && !l.real).forEach(l => {
       const D = DISTRICTS[l.district]; const x = l.x * SP, z = l.y * SP;
       const g = new THREE.Group(); g.position.set(x, 0, z);
       const tile = box(2.7, 0.14, 2.7, matCache(D.color), 0, 0.07, 0); tile.userData.lotId = l.id; g.add(tile); this.lotMeshes.push(tile);
@@ -433,6 +435,17 @@ export class World {
         [[0, -1.3, 2.8, 0.2], [0, 1.3, 2.8, 0.2], [-1.3, 0, 0.2, 2.8], [1.3, 0, 0.2, 2.8]].forEach(([x, z, w, d]) => { const b = box(w, 0.05, d, M, x, 0.17, z); b.castShadow = false; g.add(b); });
       }
       if (l.id === selId) { const ring = new THREE.Mesh(new THREE.RingGeometry(1.55, 1.75, 40), SELECT_MAT); ring.rotation.x = -Math.PI / 2; ring.position.y = 0.2; g.add(ring); this.selRing = ring; }
+      this.root.add(g);
+    });
+    // 在真實地圖上選的店：畫在最近那一格前面的路上（同一格有好幾家就往旁邊排）
+    const taken = {};
+    s.lots.filter(l => l.real && (l.city || HOME_CITY) === cid).forEach(l => {
+      const mine = s.stores.find(st => st.lotId === l.id), riv = s.rival.stores.some(r => r.lotId === l.id), old = s.buyouts.some(b => b.lotId === l.id && b.until >= s.day); if (!mine && !riv && !old) return;
+      const c = nearestCell(l); const n = taken[`${c.x},${c.y}`] = (taken[`${c.x},${c.y}`] ?? -1) + 1;
+      const g = this._shopModel(!!mine, mine); g.scale.setScalar(0.6); g.position.set(c.x * SP - 1 + n % 3, 0.06, c.y * SP + SP / 2 + Math.floor(n / 3) * 0.3);
+      g.traverse(o => { if (o.isMesh) { o.userData.lotId = l.id; this.lotMeshes.push(o); } });
+      const lab = textSprite(mine ? s.brand : riv ? '大鯨超商' : '舊店面可收購', { bg: mine ? sc.main : riv ? '#2f6db5' : '#8a6a2a', fg: '#fff', size: 30, scale: 1.8 }); lab.position.set(0, 1.4, 0); g.add(lab);
+      if (l.id === selId) { const ring = new THREE.Mesh(new THREE.RingGeometry(1.5, 1.75, 32), SELECT_MAT); ring.rotation.x = -Math.PI / 2; ring.position.y = 0.05; g.add(ring); }
       this.root.add(g);
     });
     // 地標：角落的小模型＋名牌
