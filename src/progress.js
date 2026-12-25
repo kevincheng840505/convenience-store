@@ -83,6 +83,7 @@ export function fillPhase3(s) {
   if (s.totals && !Number.isFinite(s.totals.questCash)) s.totals.questCash = 0;
   if (s.stamps) fillStamps(s);
   s.promo ??= null; s.promoLast ??= {}; s.autoStock ??= false; // 宣傳活動、自動補貨（舊存檔沒有）
+  s.eventAt ??= -1; s.eventLast ??= {}; s.fx ??= []; s.trend ??= []; s.stores.forEach(st => { st.star ??= 0; }); // 突發事件、走勢、店鋪評鑑
   return s;
 }
 

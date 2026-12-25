@@ -1,4 +1,6 @@
 // 存檔：序列化、驗證、版本升級、損毀備份（不碰 DOM，storage 由外面傳進來，可以直接用 node 測試）
+import { EVENTS, fxOk } from './events.js';
+import { TREND_MAX } from './review.js';
 import { PROD, PRODUCTS, FIXTURES, DISTRICTS, TRAITS, WEATHER, DIFFICULTY, CUSTOMER_TYPES, CAT_NAMES, QUEST_TEMPLATES, ACHIEVEMENTS, FESTIVALS, COINS, DECOR, DECOR_RULES, SIGN_COLORS, UNIFORMS, BRAND_LEVELS, STORE_LEVELS,
   SPECIALTIES, RARITY, HALL_MAX, BUYOUT_RULES, STAMP_RULES, CHALLENGE_GOALS, PROMOS } from './data.js';
 import { fillDefaults, fillPhase2, checkAchievements, blankTotals, DEPART_WHY, DEPART_MAX } from './progress.js';
@@ -99,7 +101,7 @@ function checkStore(st, lotIds, staffIds) {
   need(Array.isArray(st.decor) && st.decor.length <= DECOR_RULES.max && st.decor.every(x => typeof x === 'string' && has(DECOR, x)), '店面裝飾');
   uniq(st.decor, '店面裝飾');
   need(int(st.w, 4, 30) && int(st.d, 4, 30) && int(st.door, 0, st.w - 2), '店面尺寸');
-  need(num(st.rep), '店面口碑');
+  need(num(st.rep) && int(st.star, 0, 5), '店面口碑');
   need(isObj(st.life) && num(st.life.rev) && st.life.rev >= 0 && int(st.life.weeks, 0), '店面累計');
   need(isObj(st.prices) && PRODUCTS.every(p => num(st.prices[p.id]) && st.prices[p.id] > 0), '商品售價');
   need(Array.isArray(st.schedule) && st.schedule.length === 3 && st.schedule.every(sh => Array.isArray(sh) && sh.every(id => staffIds.has(id))), '排班');
@@ -155,6 +157,8 @@ export function validate(s) {
   uniq([...s.stores, ...s.rival.stores].map(x => x.lotId), '地塊佔用');
   uniq(s.stores.map(st => st.manager).filter(Boolean), '店長（一個人只能當一家店的店長）');
   need(typeof s.autoStock === 'boolean' && intMap(s.promoLast, PROMOS) && (s.promo === null || (isObj(s.promo) && typeof s.promo.id === 'string' && has(PROMOS, s.promo.id) && num(s.promo.k) && s.promo.k > 0 && s.promo.k <= 1 && int(s.promo.cost, 0))), '宣傳活動');
+  need(int(s.eventAt, -1) && intMap(s.eventLast, EVENTS) && Array.isArray(s.fx) && s.fx.length <= 5 && s.fx.every(fxOk), '突發事件');
+  need(Array.isArray(s.trend) && s.trend.length <= TREND_MAX && s.trend.every(t => isObj(t) && int(t.d, 0) && ['rev', 'profit', 'cust', 'rep'].every(k => num(t[k]))), '每週走勢');
   need(Array.isArray(s.buyouts) && s.buyouts.length <= BUYOUT_RULES.max && s.buyouts.every(b => isObj(b) && lotIds.has(b.lotId) && int(b.until, 0) && int(b.price, 1)), '收購機會');
   checkProgress(s);
   return s;

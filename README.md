@@ -59,8 +59,13 @@ npm start          # 等同 python3 -m http.server 8080
 | `src/challenge.js` / `src/tutorial.js` / `src/slots.js` | 每週挑戰與本機排行榜／新手教學／存檔槽與自動備份 |
 | `sw.js` / `manifest.webmanifest` / `icons/` | PWA：離線快取、安裝資訊、圖示 |
 | `src/promo.js` | 宣傳活動：解鎖、費用、效果、重複辦的疲乏（數值在 `data.js` 的 `PROMOS`） |
-| `src/sound.js` | 音效：用 Web Audio 現場合成，沒有音檔；第一次點擊後才會出聲 |
+| `src/sound.js` | 音效與背景音樂：用 Web Audio 現場合成，沒有音檔；第一次點擊後才會出聲。白天、晚上各一段原創和弦，旋律現編 |
+| `src/events.js` | 突發事件：十二件事，每件二到三個選項；抽籤用「品牌＋週次」算的亂數，不動營業亂數。`s.fx` 只影響下一次營業 |
+| `src/review.js` | 店鋪評鑑（五項、1～5 星）與每週走勢紀錄 |
+| `src/chart.js`、`src/person.js` | 走勢折線圖；營業中點客人看到的小卡片 |
 | `src/render3d.js` | Three.js 3D 畫面：城市、店內、人物、營業動畫 |
+| `src/kit3d.js` | 3D 共用工具：材質與模型快取、合併零件 |
+| `src/goods3d.js`、`src/people3d.js`、`src/street3d.js` | 商品外形、人物打扮、門外街道與日夜光線、下雨 |
 | `src/main.js` | 介面與遊戲流程 |
 | `vendor/` | Three.js r170（MIT 授權，見 `vendor/THREE-LICENSE`） |
 
@@ -73,6 +78,8 @@ node tests/balance-harness.js --diff mom --bot expand   # 只跑一種（expand�
 ## 3D 效能
 
 手機的瓶頸是每個畫面的繪製次數，所以店內盡量合併：`bake()` 把同一個模型裡單色的方塊併成一個 Mesh（顏色寫進頂點），`cachedModel()` 讓同款設備、同樣打扮的人共用幾何，全店商品是一個 `InstancedMesh`。加新模型時照舊用 `box()` 組，最後 `bake()` 一次；會單獨動的零件標 `userData.keep`。街景的建物每張圖磚切成 4×4 塊，鏡頭外的不畫。畫面連續慢於每秒 30 張時，`_pace()` 會自動降解析度。
+
+店裡的商品依外形分成幾個 `InstancedMesh`（瓶、罐、袋、碗、飯糰……），標籤和瓶蓋的固定色寫在頂點的 `tag`。街道共用一份材質，改材質顏色就能整條街一起變暗，沒有額外光源。「省電」畫質會關掉影子和路上的人車。
 
 ## 介面風格
 
