@@ -14,6 +14,8 @@ import { key, fixtureSize, accessCells, entryCells, canPlace, navOf, pathFrom, c
 import * as X from './staffx.js';
 import { addBuyout, buyoutFor } from './empire.js';
 import { promoEffect, endPromo } from './promo.js';
+import { endEvents } from './events.js';
+import { recordStars, recordTrend } from './review.js';
 
 // 格子邏輯搬到 grid.js，這裡照樣匯出，外面用 G.xxx 的地方不用改
 export { footprint, accessCells, entryCells, occupancy, canPlace, walkGrid, bfs, navOf, counterNear, checkLayout } from './grid.js';
@@ -29,6 +31,8 @@ export { unlockCheck } from './cities.js';
 export { specialty, seniority, rarity, rarityScore, managerOf, isManager, promote, demote, promoteBlockers, canRetire, retire, snapshot } from './staffx.js';
 export { districtShare, districtTier, districtTitleName, districtTitleList, checkDistrictTitles, influence, buyoutFor, buyoutPrice } from './empire.js';
 export { promoCost, promoFresh, promoBlock, startPromo, cancelPromo, promoEffect } from './promo.js';
+export { pendingEvent, resolveEvent, eventNote } from './events.js';
+export { reviewStore, STAR_AT } from './review.js';
 export { stampCells, stampCount, stampTitles } from './stamps.js';
 export { tutorialStep, tutorialSeen, tutorialAdvance, skipTutorial } from './tutorial.js';
 
@@ -149,7 +153,7 @@ export function openStore(s, lotId, cost = null) {
     id: newId(s, 'st'), lotId, w: lot.w, d: lot.d, door: Math.floor(lot.w / 2) - 1, rep: 50,
     fixtures: [], prices, schedule: [[], [], []], last: null, opened: s.day, idx: s.stores.length, decor: [], manager: null,
   };
-  st.life = P.blankLife();
+  st.life = P.blankLife(); st.star = 0;
   s.stores.push(st);
   addLog(s, `🎉 ${s.brand}・${storeName(s, st)} 開張`);
   s.totals.maxStores = Math.max(s.totals.maxStores, s.stores.length);
@@ -584,7 +588,7 @@ export function simulateStore(s, st, boosts) {
     const nWant = 1 + (rand() < 0.45 * T.spend ? 1 : 0) + (rand() < 0.15 * T.spend ? 1 : 0);
     const wants = []; for (let i = 0; i < nWant; i++) { const p = weighted(likes); if (!wants.includes(p)) wants.push(p); }
     for (const pid of seasonal) if (rand() < SEASON_WANT * (PROD[pid].fans[a.type] || 0) * (boosts[pid] || 1) && !wants.includes(pid)) wants.push(pid);
-    const c = { type: a.type, t0: a.t, path: [], emotes: [], bought: [], planned: wants.length };
+    const c = { type: a.type, t0: a.t, path: [], emotes: [], bought: [], planned: wants.length, wants, lack: [] };
     const visited = new Set(); let impulseN = 0, notFound = 0, outN = 0, priceyN = 0;
     let cur = entry; let t = a.t;
     c.path.push([t, outside[0], outside[1]]); t += 0.4; c.path.push([t, cur[0], cur[1]]);
@@ -592,7 +596,7 @@ export function simulateStore(s, st, boosts) {
     const stops = [];
     wants.forEach(pid => {
       const locs = where[pid];
-      if (!locs) { notFound++; R.notSold[pid] = (R.notSold[pid] || 0) + 1; return; }
+      if (!locs) { notFound++; c.lack.push(pid); R.notSold[pid] = (R.notSold[pid] || 0) + 1; return; }
       const withStock = locs.filter(l => l.f.stock[l.i] > 0);
       const pool = withStock.length ? withStock : locs;
       let best = pool[0], bd = 1e9;
@@ -772,9 +776,11 @@ export function simulateDay(s) {
   s.cash += report.rev - dayCogs * (WEEK - 1) - spoil * (WEEK - 1) - report.wages;
   Object.assign(s.ledger, { rev: s.ledger.rev + report.rev, cogs: s.ledger.cogs + report.cogs, wages: s.ledger.wages + report.wages, spoil: s.ledger.spoil + report.spoil });
   report.profit = report.rev - report.cogs - report.wages - report.spoil;
-  report.promo = endPromo(s);
+  report.promo = endPromo(s); endEvents(s);
   s.lastSold = sold; s.lastMissed = missed; s.lastBoost = boosts;
 
+  recordTrend(s, report); report.stars = recordStars(s).map(x => ({ id: x.st.id, name: storeName(s, x.st), stars: x.stars, decor: x.decor }));
+  report.stars.forEach(x => addLog(s, `⭐ ${x.name} 評鑑拿到 ${x.stars} 顆星`));
   staffEndOfDay(s, report);
   // 圖鑑、任務進度與結算（獎金在月底付房租之前入帳）
   P.recordWeek(s, { Rs, sold, missed, shown, day: day0 }).forEach(m => { report.events.push(m); addLog(s, m); });

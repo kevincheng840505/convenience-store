@@ -12,6 +12,8 @@ import * as M from './meta.js';
 import * as SL from './slots.js';
 import * as CH from './challenge.js';
 import * as SND from './sound.js';
+import { lineChart, bindChart } from './chart.js';
+import { personCard } from './person.js';
 
 const QUALITY = 'xiangkou-3d-quality';
 let S = null;
@@ -85,7 +87,7 @@ function modal(title, html, buttons = [{ t: '好', primary: true }]) {
     const m = $('#modal'); m.classList.remove('opening');
     m.innerHTML = `<div class="win" role="dialog" aria-modal="true"><div class="title">${title}</div><div class="body">${html}</div><div class="foot"></div></div>`;
     buttons.forEach((b, i) => { const el = document.createElement('button'); el.textContent = b.t; if (b.primary) el.className = 'primary'; el.onclick = () => { m.classList.remove('show'); res(i); }; m.querySelector('.foot').appendChild(el); });
-    m.classList.add('show'); m.querySelector('.foot button:last-child').focus();
+    m.classList.add('show'); m.querySelector('.foot button:last-child')?.focus();
   });
 }
 
@@ -142,6 +144,7 @@ function initWorld() {
     const was = ui.mapState; ui.mapState = st; renderMapBar();
     if (st.bad && !st.any && !st.busy && !(was?.bad && !was.any)) toast('⚠️ 真實地圖載入失敗，可以重試或先用簡易地圖');
   };
+  W3.handlers.person = (w) => idlePerson(w);
   W3.handlers.preview = () => renderTools();
   W3.handlers.validate = (tool) => G.canPlace(store(), tool.type, tool.x, tool.z, tool.rot, tool.kind === 'move' ? tool.fid : undefined);
   W3.handlers.place = (tool) => {
@@ -159,6 +162,7 @@ function initWorld() {
   W3.handlers.pickFixture = (fid) => { if (ui.running) return; ui.fix = fid; if (fid) { ui.tab = 'fixture'; ui.sheet = true; } W3.selected = fid; redrawStore(); refresh(); };
   window.addEventListener('keydown', (e) => {
     if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+    if (ui.running && !$('#modal').classList.contains('show')) { if (e.key === ' ') { e.preventDefault(); setPause(!ui.paused); } const v = { 1: 1, 2: 3, 3: 10 }[e.key]; if (v) document.querySelector(`[data-speed="${v}"]`)?.click(); }
     if ((e.key === 'r' || e.key === 'R') && ui.tool) { ui.tool.rot = (ui.tool.rot + 1) % 4; W3.setTool(ui.tool); }
     if (e.key === 'Escape') { setTool(null); refresh(); }
   });
@@ -191,7 +195,7 @@ function showStore() {
   if (ui.view !== 'store') ui.sheet = false;
   ui.view = 'store'; renderMapBar(); W3.selected = ui.fix; refresh(); applyLook(); W3.showStore(S, store()); redrawStore();
   const team = store().schedule[0].map(id => S.staff.find(p => p.id === id)).filter(Boolean);
-  W3.placeStaff(team.map(p => ({ name: p.name, look: p.look })));
+  W3.placeStaff(team.map(p => ({ id: p.id, name: p.name, look: p.look })));
   refresh();
 }
 function redrawStore() {
@@ -280,7 +284,7 @@ function bindSlots() {
     const e = SL.restoreBackup(localStorage, +b.dataset.bakrestore, ui.slot); toast(e ? '⚠️ ' + e : '已從備份還原'); title();
   });
 }
-function resume(state) { S = state; G.ensureQuests(S); $('#modal').classList.remove('show'); ui.sel = 0; ui.lot = null; ui.spot = null; ui.fix = null; ui.replays = {}; S.stores.length ? showStore() : showCity(); seasonNotice(); }
+function resume(state) { S = state; G.ensureQuests(S); $('#modal').classList.remove('show'); ui.sel = 0; ui.lot = null; ui.spot = null; ui.fix = null; ui.replays = {}; S.stores.length ? showStore() : showCity(); seasonNotice(); if (!$('#modal').classList.contains('show')) eventModal(); }
 async function importSave(file, overwrite) {
   let r; try { r = parseSave(await file.text()); } catch (e) { r = { ok: false, error: '檔案讀不出來' }; }
   if (!r.ok) { toast('⚠️ 匯入失敗：' + r.error); return; } // 匯入失敗不影響原本的進度
@@ -296,12 +300,12 @@ function refresh() {
   renderTools(); renderSide(); renderBottom(); renderBanner(); renderGuide(); layout();
 }
 function headerHtml() {
-  const W = WEATHER[S.weather]; const fs = G.activeFestivals(S); const B = G.brandLevelInfo(S); const C = CITIES[S.cities.current];
+  const now = ui.running && ui.today; const W = WEATHER[now ? now.weather : S.weather]; const fs = now ? [] : G.activeFestivals(S); const B = G.brandLevelInfo(S); const C = CITIES[S.cities.current];
   const wx = `${W.icon} ${W.name}${fs.map(f => `・${f.icon}${f.name}`).join('')}`; const signed = META.last === M.dateKey();
   const pick = S.stores.length > 1 || (S.stores.length && !ui.mobile) ? `<select id="pickStore" aria-label="選擇店面">${S.stores.map((st, i) => `<option value="${i}" ${i === ui.sel ? 'selected' : ''}>${esc(G.storeName(S, st))}</option>`).join('')}</select>` : '';
   const daily = S.challenge || rookie() ? '' : `<button id="daily" title="每日簽到與每日任務（只給裝飾點）">📅 簽到${signed ? '' : ' <i class="dot"></i>'} 🔥${M.streakNow(META, M.dateKey())}</button>`;
   return `<div class="logo">${esc(S.brand)}</div>
-    <div class="when">${G.dateText(S)}<small>${wx}</small></div>
+    <div class="when">${now ? now.date : G.dateText(S)}<small>${wx}</small></div>
     <div class="cash ${S.cash < 0 ? 'low' : ''}" title="現金">${money(S.cash)}</div>
     <div class="stat" title="品牌經驗 ${B.xp}${B.max ? '' : `／下一級 ${B.next}`}">Lv ${B.lv} ${B.title}<small>${S.stores.length} 家店・${S.staff.length} 位店員</small></div>
     ${S.lossStreak ? '<div class="stat warnst">上月虧損</div>' : ''}
@@ -312,19 +316,14 @@ function headerHtml() {
     <button id="menu" aria-label="更多功能" aria-expanded="false">☰${ui.mobile && daily && !signed ? ' <i class="dot"></i>' : ''}</button>
     <div class="more"><div class="stat">${ui.mobile ? `<b>${esc(S.brand)}</b>・` : ''}Lv ${B.lv} ${B.title}<br>${S.stores.length} 家店・${S.staff.length} 位店員<br>${wx}</div>
     ${ui.mobile ? pick + daily : ''}${S.challenge ? '<button id="chQuit" title="放棄這次挑戰，回主存檔">🏳️ 結束挑戰</button>' : rookie() ? '' : `<button id="chal" title="每週挑戰：照真實週次，大家同一個題目，成績記在本機排行榜">🏁 挑戰</button><button id="shop" title="裝飾商店：用裝飾點、雪花幣、福袋券換裝飾與外觀">🛍️ 裝飾</button><button id="overview2" title="台灣概覽：切換或解鎖城市">🗺️ 換城市</button>`}
-    <button id="quality" title="低畫質：關閉陰影、降低解析度，舊電腦或手機比較順">畫質：${W3.quality === 'low' ? '低' : '高'}</button><button id="sound" aria-pressed="${SND.soundOn()}">音效：${SND.soundOn() ? '開' : '關'}</button><button id="share" title="下載一張經營成績分享圖（PNG）">📸 分享</button><button id="help">說明</button><button id="home">回標題</button></div>`;
+    <button id="settings" title="音樂、音效、畫質">⚙️ 設定</button><button id="share" title="下載一張經營成績分享圖（PNG）">📸 分享</button><button id="help">說明</button><button id="home">回標題</button></div>`;
 }
 function bindHeader() {
   $('#menu').onclick = (e) => { e.stopPropagation(); $('#menu').setAttribute('aria-expanded', document.body.classList.toggle('menu-open')); };
   $('#toCity').onclick = () => !ui.running && showCity();
   if ($('#toStore')) $('#toStore').onclick = () => !ui.running && showStore();
   if ($('#pickStore')) { $('#pickStore').onchange = (e) => { if (ui.running) return; ui.sel = +e.target.value; ui.fix = null; showStore(); }; }
-  $('#quality').onclick = () => {
-    W3.setQuality(W3.quality === 'low' ? 'high' : 'low');
-    try { localStorage.setItem(QUALITY, W3.quality); } catch (e) { /* 記不住就算了 */ }
-    $('#quality').textContent = `畫質：${W3.quality === 'low' ? '低' : '高'}`;
-  };
-  $('#sound').onclick = () => { SND.setSound(!SND.soundOn()); $('#sound').textContent = `音效：${SND.soundOn() ? '開' : '關'}`; $('#sound').setAttribute('aria-pressed', SND.soundOn()); };
+  $('#settings').onclick = settingsModal;
   $('#help').onclick = help;
   $('#share').onclick = shareImage;
   if ($('#overview2')) $('#overview2').onclick = () => !ui.running && overviewModal();
@@ -337,6 +336,19 @@ function bindHeader() {
     if (i === 2) finishChallenge(); else if (i === 1) leaveChallenge();
   };
   $('#home').onclick = async () => { if (ui.running) return; if (S.challenge) { leaveChallenge(); return; } if (await modal('回標題', '進度已自動存檔。', [{ t: '取消' }, { t: '回標題', primary: true }])) title(); };
+}
+
+// 設定：營業中也能開（會先暫停）
+async function settingsModal() {
+  document.body.classList.remove('menu-open'); const was = ui.paused; if (ui.running) setPause(true);
+  const vol = (k, name) => `<label class="setrow"><span>${name}</span><input type="range" min="0" max="100" step="5" value="${Math.round(SND.volume(k) * 100)}" data-vol="${k}"><b>${Math.round(SND.volume(k) * 100)}</b></label>`;
+  const done = modal('⚙️ 設定', `${vol('music', '🎵 音樂')}${vol('sfx', '🔔 音效')}
+    <div class="setrow"><span>🖥️ 畫質</span><span class="seg2">${[['high', '高'], ['low', '省電']].map(([k, n]) => `<button class="small ${W3.quality === k ? 'on' : ''}" data-q="${k}">${n}</button>`).join('')}</span></div>
+    <p class="hint">省電：關掉影子和路上的人車、降低解析度，舊手機比較順，也比較不會發燙。</p>
+    <p class="hint">鍵盤：空白鍵暫停，1、2、3 切換速度，R 旋轉設備，Esc 取消。</p>`, [{ t: '好', primary: true }]);
+  $('#modal').querySelectorAll('[data-vol]').forEach(x => x.oninput = () => { SND.setVolume(x.dataset.vol, x.value / 100); x.nextElementSibling.textContent = x.value; if (x.dataset.vol === 'sfx') SND.play('pay'); });
+  $('#modal').querySelectorAll('[data-q]').forEach(x => x.onclick = () => { W3.setQuality(x.dataset.q); try { localStorage.setItem(QUALITY, W3.quality); } catch (e) { /* 記不住就算了 */ } $('#modal').querySelectorAll('[data-q]').forEach(y => y.classList.toggle('on', y === x)); if (!ui.running && S && ui.view === 'store') showStore(); });
+  await done; if (ui.running) setPause(!!was);
 }
 
 // ---------- 左側：擺設工具 ----------
@@ -356,7 +368,7 @@ function placingBar() {
 }
 function renderTools() {
   const el = $('#tools');
-  if (ui.view !== 'store' || ui.running) { el.classList.add('hidden'); return; }
+  if (ui.view !== 'store' || ui.running || (ui.mobile && ui.sheet && ui.tab !== 'fixture')) { el.classList.add('hidden'); return; } // 手機上看別的分頁時收起來，把畫面讓給店面
   el.classList.remove('hidden');
   const st = store(); const chk = G.checkLayout(st);
   el.innerHTML = `<div class="fxwrap"><h4>店面擺設</h4>
@@ -392,13 +404,13 @@ function renderSide() {
     el.innerHTML = `<div class="tabs citybar"><span class="tabname">${ui.lot || ui.spot ? '地段資訊' : `${CITIES[S.cities.current].name}`}</span>${grip}</div><div class="body">${cityPanel()}</div>`;
     bindCity(); bindGrip(); return;
   }
-  const tabs = [['fixture', '陳列'], ['stock', '進貨'], ['price', '價格'], ['staff', '員工'], ['report', '報表'], ['quest', '任務'], ['look', '店面'], ['book', '圖鑑']];
-  el.innerHTML = `<div class="tabs">${tabs.map(([k, n]) => `<button data-t="${k}" class="${ui.tab === k && (ui.sheet || !ui.mobile) ? 'on' : ''}">${n}</button>`).join('')}${grip}</div><div class="body" id="sideBody"></div>`;
+  const tabs = [['fixture', '陳列', '🧃'], ['stock', '進貨', '🚚'], ['price', '價格', '🏷️'], ['staff', '員工', '🧑‍💼'], ['report', '報表', '🧾'], ['quest', '任務', '🎯'], ['look', '店面', '🏪'], ['book', '圖鑑', '📖']];
+  el.innerHTML = `<div class="tabs">${tabs.map(([k, n, ic]) => `<button data-t="${k}" class="${ui.tab === k && (ui.sheet || !ui.mobile) ? 'on' : ''}"><i aria-hidden="true">${ic}</i>${n}</button>`).join('')}${grip}</div><div class="body" id="sideBody"></div>`;
   el.querySelectorAll('[data-t]').forEach(b => b.onclick = () => {
     ui.tab = b.dataset.t; if (ui.tab === 'quest' || ui.tab === 'book') metaTrack('tab:' + ui.tab);
     if (ui.tab === 'report' && S.day > 0 && !S.tutorial.seen.includes('report')) { G.tutorialSeen(S, 'report'); save(); return refresh(); }
     if (ui.mobile && ui.sheet && b.classList.contains('on')) { ui.sheet = false; return refresh(); } // 再點一次同一個分頁＝收起
-    if (ui.mobile && !ui.sheet) { ui.sheet = true; return refresh(); } renderSide();
+    if (ui.mobile) { ui.sheet = true; return refresh(); } renderSide();
   });
   bindGrip();
   const body = $('#sideBody'); const st0 = body.scrollTop;
@@ -757,11 +769,24 @@ function lastDayBox(st) {
 function branchBox() {
   const all = S.stores.map((st, i) => ({ st, i, bad: G.storeIssues(S, st) })); if (all.length < 2) return '';
   return `<h3>🏪 分店總覽</h3>${all.map(({ st, i, bad }) => { const R = st.last; const prev = R ? st.rep - R.repDelta : st.rep;
-    return `<div class="card branch ${bad.length ? 'bad' : ''}"><div class="bhead"><button class="small" data-branch="${i}" data-btab="fixture"><b>${esc(G.storeName(S, st))}</b></button><span class="hint">${R ? `營收 ${money(R.rev)}／天・` : ''}口碑 ${st.rep.toFixed(0)}${R && Math.round(st.rep) !== Math.round(prev) ? (st.rep > prev ? ' ▲' : ' ▼') : ''}</span></div>
+    return `<div class="card branch ${bad.length ? 'bad' : ''}"><div class="bhead"><button class="small" data-branch="${i}" data-btab="fixture"><b>${esc(G.storeName(S, st))}</b></button><span class="hint">${R ? `營收 ${money(R.rev)}／天・` : ''}${st.star ? `${starLine((G.reviewStore(S, st) || { stars: st.star }).stars)} ` : ''}口碑 ${st.rep.toFixed(0)}${R && Math.round(st.rep) !== Math.round(prev) ? (st.rep > prev ? ' ▲' : ' ▼') : ''}</span></div>
       <div class="row">${bad.length ? bad.map(b => `<button class="small warnbtn" data-branch="${i}" data-btab="${b.tab}">⚠ ${b.text}</button>`).join('') : '<span class="pos">✔ 沒問題</span>'}</div></div>`; }).join('')}`;
 }
+// 店鋪評鑑：五項分數，最低的那項直接給建議和按鈕
+const starLine = (n) => `<span class="stars" aria-label="${n} 顆星">${stars(n)}</span>`;
+function reviewBox(st) {
+  const r = G.reviewStore(S, st); if (!r) return ''; const worst = r.items.reduce((a, b) => b.v < a.v ? b : a);
+  return `<div class="box review"><div class="revhead"><b>${esc(G.storeName(S, st).split('（')[0])}評鑑</b>${starLine(r.stars)}</div>
+    ${r.items.map(x => `<div class="revrow"><span>${x.icon} ${x.name}</span><span class="bar"><i style="width:${x.v}%"></i></span><b>${Math.round(x.v)}</b></div>`).join('')}
+    <div class="revtip">${r.next == null ? '五顆星！整條街最好的便利商店。' : `<b>再 ${Math.max(1, Math.ceil(r.next - r.score))} 分就有 ${r.stars + 1} 顆星。</b>最弱的是${worst.name}：${worst.tip}。 <button class="small" data-revgo="${worst.tab}">去處理</button>`}</div></div>`;
+}
+const TREND = { rev: ['營業額', money], profit: ['淨利', money], cust: ['每天來客', (v) => `${G.fmt(v)} 人`], rep: ['平均口碑', (v) => v.toFixed(0)] };
+function trendBox() {
+  if (S.trend.length < 2) return ''; const k = ui.trend || 'rev', [name, f] = TREND[k];
+  return `<h4>每週走勢</h4><div class="subtabs">${Object.entries(TREND).map(([q, [n]]) => `<button class="small ${q === k ? 'on' : ''}" data-trend="${q}">${n}</button>`).join('')}</div>${lineChart(S.trend.map(t => ({ label: G.dayLabel(t.d), v: t[k] })), { name, format: f })}`;
+}
 function reportPanel() {
-  return `${branchBox()}${ledgerBox()}
+  return `${reviewBox(store())}${branchBox()}${trendBox()}${ledgerBox()}
     ${profitChart()}
     ${lastDayBox(store())}
     <h4>事件</h4><div class="hint" style="line-height:1.7">${S.log.slice(0, 20).map(esc).join('<br>') || '—'}</div>`;
@@ -1054,8 +1079,12 @@ function dailyModal() {
 }
 
 // 各面板的按鈕；沒顯示的面板自然選不到東西
-function bindSide(b) { const st = store(); bindFixture(b, st); bindStock(b); bindPrice(b, st); bindStaff(b, st); bindLook(b, st);
+function bindSide(b) { const st = store(); bindFixture(b, st); bindStock(b); bindPrice(b, st); bindStaff(b, st); bindLook(b, st); bindReport(b);
   b.querySelectorAll('[data-bt]').forEach(x => x.onclick = () => { ui.bookTab = x.dataset.bt; renderSide(); }); if ($('#dailyOpen')) $('#dailyOpen').onclick = dailyModal; b.querySelectorAll('[data-branch]').forEach(x => x.onclick = () => { ui.sel = +x.dataset.branch; ui.fix = null; ui.tab = x.dataset.btab; if (ui.tab === 'staff') ui.staffView = 'team'; showStore(); ui.sheet = true; refresh(); $('#sideBody').scrollTop = 0; }); if ($('#toLook')) $('#toLook').onclick = () => { ui.tab = 'look'; renderSide(); }; }
+function bindReport(b) {
+  bindChart(b); b.querySelectorAll('[data-trend]').forEach(x => x.onclick = () => { ui.trend = x.dataset.trend; renderSide(); });
+  b.querySelectorAll('[data-revgo]').forEach(x => x.onclick = () => { ui.tab = x.dataset.revgo; if (ui.tab === 'staff') ui.staffView = 'team'; refresh(); $('#sideBody').scrollTop = 0; });
+}
 function bindFixture(b, st) {
   b.querySelectorAll('[data-slot]').forEach(s => s.onchange = () => { G.setSlot(S, st, ui.fix, +s.dataset.slot, s.value); save(); redrawStore(); refresh(); });
   b.querySelectorAll('[data-fix]').forEach(x => x.onclick = () => { ui.fix = x.dataset.fix; redrawStore(); refresh(); });
@@ -1142,14 +1171,16 @@ function renderBottom() {
   el.innerHTML = `<div class="clock" id="clock">06:00</div>
     <button class="primary go" id="go" ${ui.running || S.gameOver ? 'disabled' : ''}>${ui.running ? '營業中…' : '▶ 開始營業'}</button>
     ${ui.running ? '' : `<span class="prep"><button class="small ${S.promo ? 'on' : ''}" id="promo">📣 ${S.promo ? PROMOS[S.promo.id].name : '辦活動'}</button><button class="small ${S.autoStock ? 'on' : ''}" id="autoTog" aria-pressed="${S.autoStock}">🚚 自動補貨${S.autoStock ? '開' : '關'}</button></span>`}
-    <span class="speeds ${ui.running ? '' : 'hidden'}">${[1, 3, 10].map(v => `<button class="small ${ui.speed === v ? 'on' : ''}" data-speed="${v}">${v}x</button>`).join('')}<button class="small" data-speed="skip">跳過</button></span>
-    <div class="info" id="live">${warns.length ? warns.slice(0, 3).map(w => `<span class="neg">⚠ ${esc(w)}</span>`).join('<br>') : '<span class="pos">準備好了，開門吧！</span>'}</div>`;
+    <span class="speeds ${ui.running ? '' : 'hidden'}"><button class="small ${ui.paused ? 'on' : ''}" id="pause" aria-label="暫停" aria-pressed="${!!ui.paused}">⏸</button>${[1, 3, 10].map(v => `<button class="small ${ui.speed === v ? 'on' : ''}" data-speed="${v}">${v}x</button>`).join('')}<button class="small" data-speed="skip">跳過</button></span>
+    <div class="info" id="live">${warns.length ? warns.slice(0, 3).map(w => `<span class="neg">⚠ ${esc(w)}</span>`).join('<br>') : `<span class="pos">準備好了，開門吧！</span>${ui.running ? '' : G.eventNote(S).map(t => `<br>${esc(t)}`).join('')}`}</div>`;
   $('#go').onclick = startDay;
+  if ($('#pause')) $('#pause').onclick = () => setPause(!ui.paused);
   if ($('#promo')) $('#promo').onclick = promoModal;
   if ($('#autoTog')) $('#autoTog').onclick = () => { S.autoStock = !S.autoStock; act(null, S.autoStock ? '🚚 之後開門前會自動補貨' : '自動補貨關掉了'); };
-  el.querySelectorAll('[data-speed]').forEach(b => b.onclick = () => { ui.speed = b.dataset.speed === 'skip' ? 'skip' : +b.dataset.speed; if (ui.speed !== 'skip') el.querySelectorAll('[data-speed]').forEach(x => x.classList.toggle('on', x === b)); });
+  el.querySelectorAll('[data-speed]').forEach(b => b.onclick = () => { setPause(false); ui.speed = b.dataset.speed === 'skip' ? 'skip' : +b.dataset.speed; if (ui.speed !== 'skip') el.querySelectorAll('[data-speed]').forEach(x => x.classList.toggle('on', x === b)); });
 }
 
+function setPause(v) { ui.paused = v; const b = $('#pause'); if (b) { b.classList.toggle('on', v); b.setAttribute('aria-pressed', v); } const g = $('#go'); if (g && ui.running) g.textContent = v ? '暫停中' : '營業中…'; }
 async function startDay() {
   if (ui.running) return;
   const bad = S.stores.filter(st => !G.checkLayout(st).ok || st.schedule.some(sh => !sh.length));
@@ -1161,15 +1192,17 @@ async function startDay() {
   if (S.challenge) CH.updateScore(S, report);
   ui.replays = replays; save(); autoBackup(); metaTrack('week');
   if (ui.view !== 'store') showStore();
-  ui.running = true; if (ui.mobile) ui.sheet = false; if (ui.speed === 'skip') ui.speed = 1; refresh();
+  ui.running = true; ui.today = report; ui.paused = false; if (ui.mobile) ui.sheet = false; if (ui.speed === 'skip') ui.speed = 1; refresh();
   const st = store(); const rp = replays[st.id]; const R = report.stores.find(r => r.id === st.id);
-  W3.showStore(S, st); W3.renderFixtures([]); W3.updateStock(rp.snapshots[0].stock);
+  applyLook(); W3.showStore(S, st, { weather: report.weather }); W3.renderFixtures([]); W3.updateStock(rp.snapshots[0].stock);
+  const who = ui.who = personCard({ $, esc, replay: rp, staff: (id) => S.staff.find(p => p.id === id), pick: (c) => W3.pickPerson(c), money, G }); W3.handlers.person = who.show;
   SND.play('open'); const heard = { in: 0, out: 0 }; // 客人進門、結帳各響一聲（太密的由 sound.js 擋掉）
   const enters = rp.customers.map(c => c.t0), pays = rp.customers.filter(c => c.end != null).sort((a, b) => a.end - b.end);
   await new Promise(res => W3.play(rp, {
-    speed: () => ui.speed,
+    speed: () => ui.paused ? 0 : ui.speed,
     onShift: (sh) => { $('#live').innerHTML = `🕒 ${SHIFTS[sh].name}：${rp.sched[sh].map(p => esc(p.name)).join('、') || '<span class="neg">沒人，鐵門拉下來</span>'}`; },
     onTick: (t) => {
+      SND.setMood(t < 720 ? 'day' : 'night'); who.tick(t);
       if (t < 1440) { while (enters[heard.in] <= t) { heard.in++; SND.play('door'); } while (pays[heard.out]?.end <= t) SND.play(pays[heard.out++].angry ? 'angry' : 'pay'); }
       const h = Math.floor(t / 60 + 6) % 24, m = Math.floor(t % 60);
       $('#clock').textContent = `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
@@ -1182,6 +1215,7 @@ async function startDay() {
     },
     onDone: res,
   }));
+  who.close(); W3.handlers.person = idlePerson; SND.setMood('day'); ui.paused = false;
   ui.running = false; ui.speed = ui.speed === 'skip' ? 1 : ui.speed;
   showStore();
   await dayReport(report, R, lv0);
@@ -1192,7 +1226,21 @@ async function startDay() {
     try { SL.deleteSlot(localStorage, ui.slot); } catch (e) { /* 忽略 */ }
     return title();
   }
-  refresh();
+  refresh(); await eventModal();
+}
+// 平常點店員：打開員工分頁
+function idlePerson(w) { if (!w?.staff) return; ui.tab = 'staff'; ui.staffView = 'team'; ui.sheet = true; refresh(); }
+// 突發事件：先講清楚每個選項會怎樣，選完再告訴你結果
+async function eventModal() {
+  const ev = G.pendingEvent(S); if (!ev || ui.running) return; SND.play('door');
+  const done = modal(`${ev.icon} ${ev.title}`, `<div class="evwho">${esc(ev.who)}<span class="hint">・${esc(G.storeName(S, ev.st))}</span></div><p class="evtext">${esc(ev.text)}</p>
+    <div class="evopts">${ev.options.map((o, i) => `<button data-ev="${i}" ${o.why ? 'disabled' : ''}><b>${esc(o.t)}</b>${o.cost ? `<span class="price">${money(o.cost)}</span>` : ''}<small>${esc(o.why ? `${o.why}・${o.note}` : o.note)}</small></button>`).join('')}</div>`, []);
+  $('#modal').querySelector('.evopts button:not(:disabled)')?.focus();
+  $('#modal').querySelectorAll('[data-ev]').forEach(b => b.onclick = async () => {
+    const r = G.resolveEvent(S, ev, +b.dataset.ev); if (r.error) return toast('⚠️ ' + r.error); save(); SND.play('buy');
+    await modal(`${ev.icon} ${ev.title}`, `<p class="evtext">${esc(r.text)}</p>${G.eventNote(S).map(t => `<p class="hint">${esc(t)}</p>`).join('')}`, [{ t: '好', primary: true }]); refresh();
+  });
+  return done;
 }
 
 // 升級提示：品牌升級時順便列出這次解鎖的招牌色、制服色、可以進軍的城市
@@ -1230,7 +1278,7 @@ async function dayReport(r, R, lv0 = G.brandLevel(S)) {
     <p>🔥 熱賣：${top || '—'}</p>${miss ? `<p class="neg">📭 缺貨：${miss}（多進貨、多一格陳列，或請細心的人補貨）<br>${S.autoStock ? '' : '<button class="small" id="fixAuto">🚚 以後自動補貨</button> '}${fixBtn('stock', '去進貨')}</p>` : ''}
     ${R && R.mood.angry > R.cust * 0.08 ? '<p class="neg">💢 很多人排太久走掉了：多一台櫃台、多排一個人，或找速度快的店員。<br>' + fixBtn('staff', '去排班', 'team') + '</p>' : ''}
     ${wish ? `<p>🙋 客人想買但你沒賣：${wish}<br>${fixBtn('fixture', '去改陳列')}</p>` : ''}
-    ${levelUpHtml(r, lv0)}
+    ${(r.stars || []).map(x => `<div class="box levelup">⭐ <b>${esc(x.name.split('（')[0])}拿到 ${x.stars} 顆星評鑑</b>，裝飾點 +${x.decor}</div>`).join('')}${levelUpHtml(r, lv0)}
     ${r.events.filter(e => !r.levelUps?.some(u => u.text === e)).map(e => `<p>${esc(e)}</p>`).join('')}${r.events.some(e => /心情很差|辭呈|不做了|挖走/.test(e)) ? `<p>${fixBtn('staff', '去看員工', 'team')}</p>` : ''}`, [{ t: '下一週', primary: true }]);
   bindFixits(); await done;
 }
@@ -1264,6 +1312,9 @@ function help() {
     <b>自動補貨</b>：打開之後每週開門前自動補到建議量；月底那週會先把房租留下來。<br>
     <b>宣傳活動</b>：開門前可以辦一檔活動，從發傳單到電視廣告，分店越多能辦的越多；同一檔連著辦效果會變差。<br>
     <b>跟${RIVAL_NAME}過招</b>：在地圖上點它的店，看得到生意好不好、離關門還多遠；你的店在附近的話，每週可以出一招，它有時會回敬。<br>
+    <b>突發事件</b>：每隔一兩週會遇上一件事，選項都會先寫會怎樣；「下週」的效果只管下一次營業。<br>
+    <b>評鑑</b>：每家店 1 到 5 顆星，看結帳速度、貨色、價格、店員、環境五項；報表最上面會告訴你差在哪裡。<br>
+    <b>看客人</b>：營業中點一位客人，看他想買什麼、現在在想什麼；先按 ⏸ 暫停再點比較好點。<br>
     <b>分店</b>：開分店時可以照總店擺好、排好班；報表最上面有分店總覽，哪家店有問題點了就過去。<br>
     <b>任務</b>：每週 3 個週任務、每月 1 個月任務，完成拿現金或口碑、裝飾點。<br>
     <b>圖鑑與成就</b>：記錄每種商品的累計銷量、最佳週、缺貨次數；一個分類全部賣過、達成成就都有稱號，成就另給品牌點數。<br>

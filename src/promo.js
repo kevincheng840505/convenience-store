@@ -1,6 +1,7 @@
 // 宣傳活動：一次辦一檔、只管下一個營業週，連鎖店越多能辦的越多。純函式，只 import data.js
 // s.promo = { id, k }（這週排定的活動；k＝效果，三週內重複辦同一檔只剩一半）、s.promoLast = { 活動: 上次辦的週（s.day） }
 import { PROMOS, PROMO_RULES } from './data.js';
+import { eventEffect } from './events.js';
 
 export const promoCost = (s, id) => PROMOS[id].cost * (PROMOS[id].flat ? 1 : Math.max(1, s.stores.length));
 export const promoFresh = (s, id) => s.promoLast[id] == null || s.day - s.promoLast[id] > PROMO_RULES.tired;
@@ -21,14 +22,11 @@ export function startPromo(s, id) {
 export function cancelPromo(s) {
   if (!s.promo) return; s.cash += s.promo.cost; s.ledger.other -= s.promo.cost; s.promo = null;
 }
-// 這週的效果：traffic＝人流倍率、mix(客群)＝該客群倍率、boost＝商品想買的程度、price＝結帳折扣、rep＝口碑
+// 這週的效果（宣傳活動 × 突發事件）：traffic＝人流倍率、mix(客群)＝該客群倍率、boost＝商品想買的程度、price＝結帳折扣、rep＝口碑
 export function promoEffect(s) {
-  const A = s.promo && PROMOS[s.promo.id]; if (!A) return { traffic: 1, mix: () => 1, boost: {}, price: 1, rep: 0 };
-  const k = s.promo.k;
-  return {
-    traffic: 1 + (A.traffic || 0) * k, mix: (type) => 1 + (A.byType?.[type] || 0) * k, price: A.price || 1, rep: (A.rep || 0) * k,
-    boost: Object.fromEntries(Object.entries(A.boost || {}).map(([p, x]) => [p, 1 + (x - 1) * k])),
-  };
+  const A = (s.promo && PROMOS[s.promo.id]) || {}, k = s.promo?.k || 0, E = eventEffect(s); const boost = { ...E.boost };
+  for (const p in A.boost || {}) boost[p] = (boost[p] || 1) * (1 + (A.boost[p] - 1) * k);
+  return { traffic: (1 + (A.traffic || 0) * k) * E.traffic, mix: (type) => (1 + (A.byType?.[type] || 0) * k) * (E.type[type] || 1), price: A.price || 1, rep: (A.rep || 0) * k, boost };
 }
 // 營業完收攤
 export function endPromo(s) { if (!s.promo) return null; const id = s.promo.id; s.promoLast[id] = s.day; s.promo = null; return id; }

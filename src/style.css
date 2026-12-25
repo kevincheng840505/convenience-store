@@ -385,3 +385,31 @@ body.mobile.land #guide { left: auto; right: 6px; width: 300px; }
 .branch.bad { border-color: #e9b4b0; }
 .bhead { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
 .warnbtn { color: var(--neg); border-color: #e9b4b0; }
+
+/* ===== 客人小卡、評鑑、走勢、突發事件、設定 ===== */
+#side .tabs button i { display: block; font-style: normal; font-size: 17px; line-height: 1.15; }
+#who { left: 210px; top: 10px; width: 250px; padding: 11px 34px 11px 13px; font-size: 13px; line-height: 1.55; z-index: 6; }
+body:not(.tools-on) #who { left: 10px; }
+#who .wh { display: flex; align-items: center; gap: 7px; font-size: 15px; }
+#who .say { background: var(--floor); border-radius: 8px; padding: 5px 9px; margin: 5px 0; }
+#who .x { position: absolute; right: 5px; top: 5px; border: 0; background: transparent; padding: 7px 9px; }
+body.mobile #who { left: 6px; top: 6px; width: min(270px, calc(100% - 12px)); }
+.box.review { background: #fff; border: 1.5px solid var(--line); margin-top: 0; }
+.revhead { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; } .revhead .stars { font-size: 19px; }
+.revrow { display: grid; grid-template-columns: 92px 1fr 28px; gap: 8px; align-items: center; font-size: 13px; padding: 2px 0; } .revrow .bar { width: 100%; } .revrow b { text-align: right; font-variant-numeric: tabular-nums; }
+.revtip { border-top: 1px dashed var(--line-2); margin-top: 8px; padding-top: 8px; font-size: 13px; }
+figure.line { position: relative; margin: 0 0 14px; } figure.line figcaption { font-size: 13px; } figure.line figcaption b { font-size: 17px; font-variant-numeric: tabular-nums; }
+figure.line svg { display: block; width: 100%; touch-action: pan-y; } figure.line text { font: 500 10.5px var(--font); fill: var(--ink-2); }
+figure.line polyline { fill: none; stroke: var(--brand-ink); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; } figure.line circle { fill: var(--brand-ink); stroke: #fff; stroke-width: 2; }
+figure.line line.g { stroke: var(--line); } figure.line line.z { stroke: var(--line-2); } figure.line .cur line { stroke: var(--ink-3); }
+figure.line .tip { position: absolute; top: 20px; transform: translateX(-50%); background: var(--ink); color: #fff; font-size: 12px; padding: 2px 8px; border-radius: 5px; white-space: nowrap; pointer-events: none; }
+.evwho { font-weight: 800; font-size: 15px; } .evtext { font-size: 16px; line-height: 1.7; margin: 8px 0 14px; }
+.evopts { display: grid; gap: 8px; } .evopts button { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; text-align: left; padding: 10px 13px; border-radius: var(--r); } .evopts b { font-size: 15px; } .evopts small { grid-column: 1 / -1; font-size: 12.5px; color: var(--ink-2); }
+.evopts .price { background: var(--price); font-weight: 800; border-radius: 4px; padding: 0 7px; align-self: start; font-variant-numeric: tabular-nums; }
+#modal .foot:empty { display: none; }
+.setrow { display: grid; grid-template-columns: 84px 1fr 34px; gap: 10px; align-items: center; min-height: 44px; font-size: 15px; } .setrow input { accent-color: var(--brand); width: 100%; border: 0; padding: 0; } .setrow b { text-align: right; font-variant-numeric: tabular-nums; }
+.seg2 { display: flex; gap: 6px; } .seg2 button { padding: 7px 16px; }
+/* 直向手機：小卡疊在分頁列的位置，不擋店裡的人；看分頁時節慶橫幅先收起來 */
+body.mobile:not(.land) #who { top: auto; left: 6px; right: 6px; width: auto; bottom: calc(var(--bh, 60px) + 12px); min-height: 84px; }
+body.mobile.sheet-open:not(.in-city) #banner { display: none; }
+#pause { font-size: 15px; min-width: 38px; }
