@@ -8,25 +8,31 @@ import { CITIES, landmarksOf, TRADE_AREA } from './cities.js';
 const NEAR = 14, FAR = 12;
 const FAR_ONLY = 420;            // 鏡頭距離超過這個就只看全市圖
 const col = (h) => { const c = new THREE.Color(h); return [c.r, c.g, c.b]; };
+// 配色：街區像白色的紙模型，路是冷灰，公園和水才有顏色，這樣有招牌色的店一眼就看得到
 const C = {
-  ground: col('#e9e4d8'), res: col('#e6e0d2'), com: col('#eadfd2'), ind: col('#dcdad6'), edu: col('#f0e3bf'), med: col('#f0d6d2'),
-  grass: col('#b9d69a'), wood: col('#8fbd7c'), park: col('#a6d188'), sand: col('#ecdfb2'), water: col('#7db9dc'),
-  walk: col('#cfc9bd'), road: col('#8c9096'), big: col('#7b8087'), hwy: col('#d9a45c'), path: col('#ddd3bd'), rail: col('#a49c94'), line: col('#f4efdc'), runway: col('#9ea2a6'),
+  ground: col('#e8ecea'), res: col('#e8ecea'), com: col('#e9e6ee'), ind: col('#dfe2e4'), edu: col('#f3ecd2'), med: col('#f5dfdd'),
+  grass: col('#bfe0b4'), wood: col('#8fc49a'), park: col('#a5d6a0'), sand: col('#efe6c4'), water: col('#7cc3dd'),
+  walk: col('#d3dad7'), road: col('#a3aeb1'), big: col('#8794a0'), hwy: col('#e9b04a'), path: col('#f7f8f6'), rail: col('#8f8c9c'), line: col('#ffffff'), runway: col('#a9b2b8'),
 };
 const LAND = { residential: C.res, commercial: C.com, retail: C.com, industrial: C.ind, school: C.edu, university: C.edu, college: C.edu, kindergarten: C.edu, hospital: C.med, pitch: C.grass, playground: C.grass, cemetery: C.grass, stadium: C.com };
 const GREEN = { grass: C.grass, wood: C.wood, park: C.park, sand: C.sand, farmland: C.grass, wetland: C.grass };
 // 台灣街景常見的磁磚牆色與頂樓鐵皮色
-const WALLS = ['#e9e2d4', '#d9cdb8', '#cfc6bb', '#e3d3c1', '#c9b8a6', '#d8d9d6', '#bfc4c6', '#e7d9d0', '#c7a993'].map(col);
-const GLASS = ['#8fa9bf', '#9db4c4', '#a9b6bd', '#7f9ab3'].map(col);
-const ROOFS = ['#b9b4aa', '#c4bfb5', '#a9a59d', '#7fa58c', '#6f97a8', '#b0705c', '#bdb9b0'].map(col);
+const WALLS = ['#f4f5f3', '#eceeed', '#e2e6e5', '#f3ece2', '#e6dcd2', '#dde4e6', '#d3dbde', '#f1e4de', '#dfcabb'].map(col);
+const GLASS = ['#a3c0d4', '#b0cad8', '#b9c9d2', '#93b2ca'].map(col);
+const ROOFS = ['#dfe4e3', '#e8ebea', '#d2d9d9', '#9fc4b0', '#93b9cc', '#d39a86', '#e3e4df'].map(col);
 
-// 會自己長大的頂點緩衝
+// 會自己長大的頂點緩衝。顏色、法線用 1 byte、貼圖座標用 2 bytes 存，手機上記憶體和上傳量少將近一半
+const KIND = { pos: [Float32Array, 3], col: [Uint8Array, 4, 255], nor: [Int8Array, 4, 127], uv: [Uint16Array, 2] };
 class Buf {
-  constructor(n) { this.n = n; this.a = new Float32Array(4096 * n); this.i = 0; }
-  push(...v) { if (this.i + v.length > this.a.length) { const b = new Float32Array(this.a.length * 2); b.set(this.a); this.a = b; } for (let k = 0; k < v.length; k++) this.a[this.i++] = v[k]; }
-  attr() { return new THREE.BufferAttribute(this.a.slice(0, this.i), this.n); }
+  constructor(kind) { [this.T, this.n, this.k] = KIND[kind]; this.a = new this.T(4096 * this.n); this.i = 0; }
+  push(...v) {
+    const w = this.k ? 3 : v.length; if (this.i + v.length / w * (this.k ? 4 : w) > this.a.length) { const b = new this.T(this.a.length * 2); b.set(this.a); this.a = b; }
+    if (this.k) for (let j = 0; j < v.length; j += 3) { this.a[this.i] = v[j] * this.k; this.a[this.i + 1] = v[j + 1] * this.k; this.a[this.i + 2] = v[j + 2] * this.k; this.a[this.i + 3] = this.k; this.i += 4; } // 湊滿 4 個 byte 才對齊
+    else for (let j = 0; j < v.length; j++) this.a[this.i++] = v[j];
+  }
+  attr() { return new THREE.BufferAttribute(this.a.slice(0, this.i), this.n, !!this.k); }
 }
-function geometry(parts) { const g = new THREE.BufferGeometry(); for (const k in parts) g.setAttribute(k, parts[k].attr()); g.computeBoundingSphere(); return g; }
+function* geometry(parts) { const g = new THREE.BufferGeometry(); for (const k in parts) { g.setAttribute(k, parts[k].attr()); yield; } g.computeBoundingSphere(); yield; return g; }
 // 面 → 三角形 [x, z] × 3，都朝上
 function eachTri(P, fn) {
   const V = (r) => { const o = []; for (let i = 0; i + 3 < r.length; i += 2) o.push(new THREE.Vector2(r[i], r[i + 1])); return o; };
@@ -34,6 +40,7 @@ function eachTri(P, fn) {
   faces.forEach(([a, b, c]) => { const p = all[a], q = all[b], r = all[c]; if (!p || !q || !r) return; if ((q.y - p.y) * (r.x - p.x) - (q.x - p.x) * (r.y - p.y) < 0) fn(p, r, q); else fn(p, q, r); });
 }
 
+const CROWD_MAX = 1200; const CROWD = ['#4aa3d8', '#ffd91f', '#ec4a24'].map(h => new THREE.Color(h));
 // 牆面的窗戶貼圖：一格＝一層樓高、4 公尺寬
 let WINDOW = null;
 function windowTex() {
@@ -88,10 +95,10 @@ function* buildBuildings(W, R, m, skip) {
       for (let i = 0; i + 3 < r.length; i += 2) {
         let ax = r[i], az = r[i + 1], bx = r[i + 2], bz = r[i + 3]; const L = Math.hypot(bx - ax, bz - az); if (L < 0.02) continue;
         if (sign > 0) { [ax, bx] = [bx, ax]; [az, bz] = [bz, az]; }
-        const nx = -(bz - az) / L, nz = (bx - ax) / L; const n = Math.max(1, Math.round(L / 0.4)), v0 = lo / 0.33, v1 = Math.max(v0 + 1, Math.round(hi / 0.33));
+        const nx = -(bz - az) / L, nz = (bx - ax) / L; const n = Math.max(1, Math.round(L / 0.4)), v0 = Math.round(lo / 0.33), v1 = Math.max(v0 + 1, Math.round(hi / 0.33));
         W.pos.push(ax, lo, az, bx, lo, bz, bx, hi, bz, ax, lo, az, bx, hi, bz, ax, hi, az);
         for (let k = 0; k < 6; k++) { W.nor.push(nx, 0, nz); const d = k === 0 || k === 1 || k === 3 ? dk : 1; W.col.push(wall[0] * d, wall[1] * d, wall[2] * d); }
-        W.uv.push(u, v0, u + n, v0, u + n, v1, u, v0, u + n, v1, u, v1); u += n;
+        W.uv.push(u, v0, u + n, v0, u + n, v1, u, v0, u + n, v1, u, v1); u = (u + n) % 4096;
       }
     });
     eachTri(b, (p, q, r) => { R.pos.push(p.x, hi, p.y, q.x, hi, q.y, r.x, hi, r.y); R.nor.push(0, 1, 0, 0, 1, 0, 0, 1, 0); R.col.push(...roof, ...roof, ...roof); });
@@ -132,11 +139,11 @@ export class CityMap {
     this.flatMat = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide });
     this.wallMat = new THREE.MeshLambertMaterial({ vertexColors: true, map: windowTex() });
     this.roofMat = new THREE.MeshLambertMaterial({ vertexColors: true });
-    this.treeMat = new THREE.MeshLambertMaterial({ color: '#5d9a50', flatShading: true }); this.treeGeo = new THREE.IcosahedronGeometry(0.42, 0); this.treeGeo.translate(0, 0.45, 0);
-    this.lineMat = new THREE.LineBasicMaterial({ color: '#b0563a', transparent: true, opacity: 0.55 });
+    this.treeMat = new THREE.MeshLambertMaterial({ color: '#5fb071', flatShading: true }); this.treeGeo = new THREE.IcosahedronGeometry(0.42, 0); this.treeGeo.translate(0, 0.45, 0);
+    this.lineMat = new THREE.LineBasicMaterial({ color: '#3b4f79', transparent: true, opacity: 0.55 });
     const b = Geo.cityBounds(cid); const [x0, z0] = this.P.toWorld(b.n, b.w), [x1, z1] = this.P.toWorld(b.s, b.e); this.bounds = { x0, z0, x1, z1 };
     this._borders();
-    landmarksOf(cid).forEach(l => { const [x, z] = this.P.toWorld(l.lat, l.lng); this._label(null, '📍' + l.name, x, 1.5, z, 5, 2600, { bg: '#fff3d6', fg: '#7a3d0a' }); });
+    landmarksOf(cid).forEach(l => { const [x, z] = this.P.toWorld(l.lat, l.lng); this._label(null, '📍' + l.name, x, 1.5, z, 5, 2600, { bg: '#ffd91f', fg: '#15231e' }); });
   }
   // 行政區界線與區名
   _borders() {
@@ -148,7 +155,7 @@ export class CityMap {
         let p = null; for (let i = 0; i < r.length; i += 2) { const q = this.P.toWorld(r[i + 1], r[i]); if (p) pos.push(p[0], 0.4, p[1], q[0], 0.4, q[1]); p = q; }
       });
       if (!big) return; let cx = 0, cy = 0, a = 0; for (let i = 0; i + 3 < big.length; i += 2) { const k = (big[i] - big[0]) * (big[i + 3] - big[1]) - (big[i + 2] - big[0]) * (big[i + 1] - big[1]); a += k; cx += (big[i] + big[i + 2] + big[0]) * k / 3; cy += (big[i + 1] + big[i + 3] + big[1]) * k / 3; }
-      const [x, z] = this.P.toWorld(cy / a, cx / a); this._label(null, t.name, x, 2, z, 4, 99999, { bg: '#5a4330', fg: '#fff', min: 160 });
+      const [x, z] = this.P.toWorld(cy / a, cx / a); this._label(null, t.name, x, 2, z, 4, 99999, { bg: '#15231e', fg: '#fff', min: 160 });
     });
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); this.border = new THREE.LineSegments(g, this.lineMat); this.group.add(this.border);
   }
@@ -159,10 +166,11 @@ export class CityMap {
     this.labels.push({ tile, text, p: new THREE.Vector3(x, y, z), pri, min, max, bg, fg, w: em * size + 12, h: size + 8, size, sp: null });
   }
   _dropLabels(fn) { this.labels = this.labels.filter(l => { if (!fn(l)) return true; if (l.sp) { this.marks.remove(l.sp); l.sp.material.map.dispose(); l.sp.material.dispose(); } return false; }); }
+  redrawLabels() { this.labels.forEach(l => { if (l.sp) { this.marks.remove(l.sp); l.sp.material.map.dispose(); l.sp.material.dispose(); l.sp = null; } }); this.layoutLabels(); }
   _sprite(l) {
     const k = 3; const c = document.createElement('canvas'); c.width = Math.ceil(l.w * k); c.height = Math.ceil(l.h * k); const g = c.getContext('2d');
-    g.globalAlpha = 0.92; g.fillStyle = l.bg; g.beginPath(); g.roundRect(0, 0, c.width, c.height, 7 * k); g.fill(); g.globalAlpha = 1;
-    g.fillStyle = l.fg; g.font = `bold ${l.size * k}px "Microsoft JhengHei","PingFang TC","Noto Sans TC",sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(l.text, c.width / 2, c.height / 2 + k * 0.5, c.width - 6 * k);
+    g.globalAlpha = 0.95; g.fillStyle = l.bg; g.beginPath(); g.roundRect(0, 0, c.width, c.height, 7 * k); g.fill(); g.globalAlpha = 1;
+    g.fillStyle = l.fg; g.font = `800 ${l.size * k}px GoRound,"Microsoft JhengHei","PingFang TC","Noto Sans TC",sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(l.text, c.width / 2, c.height / 2 + k * 0.5, c.width - 6 * k);
     const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
     const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, depthTest: false, sizeAttenuation: false, fog: false })); s.center.set(0.5, 0); s.position.copy(l.p); s.renderOrder = 10 + l.pri; this.marks.add(s); return s;
   }
@@ -206,7 +214,7 @@ export class CityMap {
     // 用不到的圖磚：放遠了先留著，太多才丟最久沒用的
     const now = performance.now(); const idle = []; this.tiles.forEach(t => { if (this.want.has(t.key)) t.used = now; else if (t.map) idle.push(t); if (t.z === NEAR && t.group) t.group.visible = near; });
     const spare = this.w.canvas.parentElement.clientWidth < 760 ? 4 : 9; idle.sort((a, b) => b.used - a.used).slice(spare).forEach(t => this._drop(t));
-    this.border.visible = D > 60; this._status();
+    this.border.visible = D > 60; this._status(); this._crowdScan(); if (this.crowdOn && Math.abs(this.dist() / this._crowdD - 1) > 0.2) this._crowdDraw();
   }
   _status() {
     const need = [...(this.want || [])].map(k => this.tiles.get(k)); const busy = need.filter(t => !t || !t.group && !t.err).length; const bad = need.filter(t => t?.err).length;
@@ -226,17 +234,17 @@ export class CityMap {
   _build(t) { t.job = this._make(t); if (!this.jobs.includes(t)) this.jobs.push(t); if (!this._pump) { this._pump = true; setTimeout(() => this._work(), 0); } }
   _work() {
     const t0 = performance.now();
-    while (this.jobs.length && performance.now() - t0 < 9) { const t = this.jobs[0]; if (t.dead || this.gone) { this.jobs.shift(); continue; } if (t.job.next().done) { this.jobs.shift(); this._status(); this.syncSites(); this.layoutLabels(); this.w.wake(false); } }
+    while (this.jobs.length && performance.now() - t0 < 9) { const t = this.jobs[0]; if (t.dead || this.gone) { this.jobs.shift(); continue; } if (t.job.next().done) { this.jobs.shift(); this._status(); this._crowdScan(); this.syncSites(); this.layoutLabels(); this.w.wake(false); } }
     if (this.jobs.length && !this.gone) setTimeout(() => this._work(), 0); else this._pump = false;
   }
   *_make(t) {
-    const { map: m, ox, oz, size } = t; const far = t.z === FAR; const F = { pos: new Buf(3), col: new Buf(3) }; yield* buildFlat(F, m, ox, oz, size, far ? -1.2 : 0, far);
-    const g = new THREE.Group(); g.add(new THREE.Mesh(geometry({ position: F.pos, color: F.col }), this.flatMat));
+    const { map: m, ox, oz, size } = t; const far = t.z === FAR; const F = { pos: new Buf('pos'), col: new Buf('col') }; yield* buildFlat(F, m, ox, oz, size, far ? -1.2 : 0, far);
+    const g = new THREE.Group(); g.add(new THREE.Mesh(yield* geometry({ position: F.pos, color: F.col }), this.flatMat));
     if (!far) {
-      const W = { pos: new Buf(3), nor: new Buf(3), col: new Buf(3), uv: new Buf(2) }, R = { pos: new Buf(3), nor: new Buf(3), col: new Buf(3) };
+      const W = { pos: new Buf('pos'), nor: new Buf('nor'), col: new Buf('col'), uv: new Buf('uv') }, R = { pos: new Buf('pos'), nor: new Buf('nor'), col: new Buf('col') };
       yield* buildBuildings(W, R, m, (b) => this._cleared(b));
-      const walls = new THREE.Mesh(geometry({ position: W.pos, normal: W.nor, color: W.col, uv: W.uv }), this.wallMat), roofs = new THREE.Mesh(geometry({ position: R.pos, normal: R.nor, color: R.col }), this.roofMat);
-      if (W.pos.i) { g.add(walls, roofs); t.solid = [walls, roofs]; }
+      const walls = new THREE.Mesh(yield* geometry({ position: W.pos, normal: W.nor, color: W.col, uv: W.uv }), this.wallMat), roofs = new THREE.Mesh(yield* geometry({ position: R.pos, normal: R.nor, color: R.col }), this.roofMat);
+      if (W.pos.i) g.add(walls, roofs); t.index ||= Geo.buildingIndex(m.buildings);
       const T = treeSpots(m, ox, oz, size, this.w.quality === 'low' ? 250 : 1100); yield;
       if (T.length) { const I = new THREE.InstancedMesh(this.treeGeo, this.treeMat, T.length); const M = new THREE.Matrix4(); T.forEach(([x, z], i) => { const s = 0.7 + Geo.hash2(x, z) * 0.7; M.makeScale(s, s, s).setPosition(x, 0, z); I.setMatrixAt(i, M); }); I.computeBoundingSphere(); g.add(I); }
       if (!t.labeled) { t.labeled = true; this._tileLabels(t); }
@@ -247,20 +255,20 @@ export class CityMap {
     const m = t.map; const inT = (p) => p.x >= t.ox && p.z >= t.oz && p.x < t.ox + t.size && p.z < t.oz + t.size; const seen = new Set();
     m.pois.filter(p => p.name && inT(p) && POI_ICON[p.cls] && p.sub !== 'convenience').sort((a, b) => (b.cls === 'railway') - (a.cls === 'railway') || a.rank - b.rank).slice(0, 60).forEach(p => {
       if (seen.has(p.name)) return; seen.add(p.name); const st = p.cls === 'railway';
-      this._label(t, `${POI_ICON[p.cls]}${p.name.slice(0, 14)}`, p.x, 1.2, p.z, st ? 3.5 : p.rank <= 8 ? 2 : 1, st ? 420 : p.rank <= 8 ? 170 : 70, st ? { bg: '#dcebff', fg: '#1d4a86' } : {});
+      this._label(t, `${POI_ICON[p.cls]}${p.name.slice(0, 14)}`, p.x, 1.2, p.z, st ? 3.5 : p.rank <= 8 ? 2 : 1, st ? 420 : p.rank <= 8 ? 170 : 70, st ? { bg: '#1f6fc4', fg: '#fff' } : {});
     });
     const roads = new Set();
     m.names.filter(n => ['trunk', 'primary', 'secondary', 'tertiary', 'minor'].includes(n.cls)).sort((a, b) => b.pts.length - a.pts.length).forEach(n => {
       const i = Math.floor(n.pts.length / 4) * 2; const p = { x: n.pts[i], z: n.pts[i + 1] }; if (!inT(p) || roads.has(n.name) || roads.size > 70) return; roads.add(n.name); const big = n.cls !== 'minor' && n.cls !== 'tertiary';
-      this._label(t, n.name, p.x, 0.3, p.z, big ? 1.5 : 0.5, big ? 220 : 60, { bg: '#6d7278', fg: '#fff', size: 11 });
+      this._label(t, n.name, p.x, 0.3, p.z, big ? 1.5 : 0.5, big ? 220 : 60, { bg: '#5f6d78', fg: '#fff', size: 11 });
     });
   }
 
   // ---------- 選位置 ----------
   // 手指點到的地方（先看有沒有點到建物，再看地面）
   pick(ray) {
-    const solid = []; this.tiles.forEach(t => { if (t.group?.visible && t.solid) solid.push(...t.solid); }); const hit = ray.intersectObjects(solid, false)[0]; if (hit) return hit.point;
-    const p = new THREE.Vector3(); return ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), p);
+    const { origin: o, direction: d } = ray.ray; if (d.y > -0.02) return null; const maps = []; this.tiles.forEach(t => { if (t.group?.visible && t.index) maps.push(t); });
+    const hit = Geo.rayCity(maps, o, d); return hit && new THREE.Vector3(hit.x, hit.y, hit.z);
   }
   // 確定 (x, z) 周圍 400 公尺的圖磚都載好了，回傳它們的資料；有一塊載不到就回傳 null
   async around(x, z, R = 42) {
@@ -269,6 +277,38 @@ export class CityMap {
     const maps = await Promise.all(ps); return maps.every(Boolean) ? maps : null;
   }
   async spot(x, z) { const maps = await this.around(x, z); if (!maps) return { err: '地圖資料還沒載好，等一下再點一次' }; return { ...Geo.lotFromSpot(maps, this.P, this.cid, x, z), maps }; }
+  // ---------- 人潮圖層：沿著看得到的街邊取樣，用跟開店同一套算法估人潮；一次算一小段，離畫面中心近的先出來 ----------
+  // 每次開關都重新掃一次：算到一半被關掉的話，再打開要接著算完
+  setCrowd(on) {
+    if (this.crowdOn === on) return; this.crowdOn = on; this.crowd ||= new Map();
+    if (!this.crowdMesh) { const g = new THREE.CircleGeometry(1, 14); g.rotateX(-Math.PI / 2); this.crowdMesh = new THREE.InstancedMesh(g, new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.85, depthWrite: false }), CROWD_MAX); this.crowdMesh.count = 0; this.crowdMesh.frustumCulled = false; this.crowdMesh.renderOrder = 3; this.group.add(this.crowdMesh); }
+    this.crowdMesh.visible = on; this._crowdAt = null; if (on) this._crowdScan(); this.w.wake(false);
+  }
+  _crowdScan() {
+    if (!this.crowdOn || this.gone || this.isFar()) return; const t = this.w.controls.target; const at = this._crowdAt;
+    const ready = [...this.tiles.values()].filter(q => q.z === NEAR && q.map); const key = ready.map(q => q.key).join();
+    if (at && at.key === key && Math.hypot(at.x - t.x, at.z - t.z) < 12) return; this._crowdAt = { x: t.x, z: t.z, key };
+    const has = (x, z) => ready.some(q => x >= q.ox && z >= q.oz && x < q.ox + q.size && z < q.oz + q.size); const N = 42;
+    this._crowdTodo = Geo.streetSamples(ready.map(q => q.map), t.x, t.z, 55, 4.5).filter(p => !this.crowd.has(p.key) && [[-N, -N], [N, -N], [-N, N], [N, N]].every(([a, b]) => has(p.x + a, p.z + b)));
+    if (!this._crowdBusy) { this._crowdBusy = true; setTimeout(() => this._crowdWork(), 0); }
+  }
+  _crowdWork() {
+    const t0 = performance.now(); const near = [...this.tiles.values()].filter(q => q.z === NEAR && q.map);
+    while (this.crowdOn && !this.gone && this._crowdTodo.length && performance.now() - t0 < 8) {
+      const p = this._crowdTodo.shift(); const maps = near.filter(q => p.x + 42 > q.ox && p.z + 42 > q.oz && p.x - 42 < q.ox + q.size && p.z - 42 < q.oz + q.size).map(q => q.map);
+      const r = Geo.lotFromSpot(maps, this.P, this.cid, p.x, p.z); if (this.crowd.size >= CROWD_MAX) this.crowd.delete(this.crowd.keys().next().value); this.crowd.set(p.key, r.lot ? { x: r.at.x, z: r.at.z, n: r.lot.traffic } : null);
+    }
+    const more = this.crowdOn && !this.gone && this._crowdTodo.length; const now = performance.now();
+    if (!more || now - (this._crowdDrawn || 0) > 250) { this._crowdDrawn = now; this._crowdDraw(); }
+    if (more) setTimeout(() => this._crowdWork(), 0); else this._crowdBusy = false;
+  }
+  _crowdDraw() {
+    if (this.gone || !this.crowdMesh) return; const M = new THREE.Matrix4(), c = new THREE.Color(); let i = 0, lo = Infinity, hi = 0;
+    // 顏色是跟附近比出來的：至少拉開 250 人，免得差一點點就變成紅色
+    this.crowd.forEach(p => { if (p) { lo = Math.min(lo, p.n); hi = Math.max(hi, p.n); } }); const span = Math.max(250, hi - lo); this._crowdD = this.dist(); const size = Math.max(0.2, Math.min(1.3, this._crowdD / 95));
+    this.crowd.forEach(p => { if (!p) return; const k = (p.n - lo) / span; const s = (0.7 + k * 0.7) * size; M.makeScale(s, 1, s).setPosition(p.x, 0.24, p.z); this.crowdMesh.setMatrixAt(i, M); this.crowdMesh.setColorAt(i++, k < 0.5 ? c.lerpColors(CROWD[0], CROWD[1], k * 2) : c.lerpColors(CROWD[1], CROWD[2], k * 2 - 1)); });
+    this.crowdMesh.count = i; this.crowdMesh.instanceMatrix.needsUpdate = true; if (this.crowdMesh.instanceColor) this.crowdMesh.instanceColor.needsUpdate = true; this.w.wake(false);
+  }
   isFar() { return this.dist() > FAR_ONLY * 0.6; }
 
   // ---------- 店 ----------
@@ -279,8 +319,8 @@ export class CityMap {
     sites.forEach(s => {
       this.stores.add(s.model); const [x, z] = Geo.lotSpot(this.P, s.lot); s.x = x; s.z = z; s.rot = s.lot.rot || 0;
       this._label('site', s.label, x, s.kind === 'ghost' ? 6 : 1.1, z, s.kind === 'rival' ? 8 : 9, 99999, { bg: s.color, fg: '#fff', size: 13 }); s.tag = this.labels[this.labels.length - 1];
-      if (s.kind === 'ghost') this._own(s.model, new THREE.CylinderGeometry(0.06, 0.06, 6, 6), '#ff8a1a', 0.8).position.y = 3;
-      if (s.kind === 'ghost' || areas) { const r = TRADE_AREA / Geo.UNIT; const d = this._own(s.model, new THREE.CircleGeometry(r, 48), s.color, 0.14); d.rotation.x = -Math.PI / 2; d.position.y = 0.2; const e = this._own(s.model, new THREE.RingGeometry(r - 0.35, r, 64), s.color, 0.9); e.rotation.x = -Math.PI / 2; e.position.y = 0.22; }
+      if (s.kind === 'ghost') this._own(s.model, new THREE.CylinderGeometry(0.06, 0.06, 6, 6), '#ffd91f', 0.95).position.y = 3;
+      if (s.kind === 'ghost' || areas) { const r = TRADE_AREA / Geo.UNIT; const d = this._own(s.model, new THREE.CircleGeometry(r, 48), s.color, 0.08); d.rotation.x = -Math.PI / 2; d.position.y = 0.2; const e = this._own(s.model, new THREE.RingGeometry(r - 0.35, r, 64), s.color, 0.9); e.rotation.x = -Math.PI / 2; e.position.y = 0.22; }
     });
     this.syncSites();
     if (before !== sites.filter(s => s.kind !== 'ghost').map(s => s.lot.id).join()) this.tiles.forEach(t => { if (t.z === NEAR && t.map && t.group) this._build(t); }); // 蓋店的地方要拆掉原本的小房子
@@ -311,6 +351,7 @@ export class CityMap {
   }
   dispose() {
     this.gone = true; clearTimeout(this._t); [...this.tiles.values()].forEach(t => this._drop(t)); this.setSites([]); this._dropLabels(() => true); this.border.geometry.dispose();
+    if (this.crowdMesh) { this.crowdMesh.dispose(); this.crowdMesh.geometry.dispose(); this.crowdMesh.material.dispose(); }
     [this.flatMat, this.wallMat, this.roofMat, this.treeMat, this.lineMat, this.treeGeo].forEach(o => o.dispose());
   }
 }

@@ -176,6 +176,44 @@ export function snapToStreet(maps, x, z, max = 8) {
 }
 export const inWater = (maps, x, z) => maps.some(m => m.water.some(P => inPoly(x, z, P)));
 
+// ---------- 點選：射線打到哪棟樓或哪裡的地面 ----------
+// 建物放進 4 單位見方的格子裡，查一點上有沒有樓只要看一格（比逐一比對三角形快很多，手機點下去才不會頓）
+const CELL = 4;
+export function buildingIndex(buildings) {
+  const cells = new Map(); let top = 0;
+  buildings.forEach(b => {
+    let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity; const r = b.outer; for (let i = 0; i < r.length; i += 2) { x0 = Math.min(x0, r[i]); x1 = Math.max(x1, r[i]); z0 = Math.min(z0, r[i + 1]); z1 = Math.max(z1, r[i + 1]); }
+    top = Math.max(top, b.h);
+    for (let i = Math.floor(x0 / CELL); i <= Math.floor(x1 / CELL); i++) for (let j = Math.floor(z0 / CELL); j <= Math.floor(z1 / CELL); j++) { const k = `${i},${j}`; const c = cells.get(k); if (c) c.push(b); else cells.set(k, [b]); }
+  });
+  return { cells, top };
+}
+// tiles：[{ index, ox, oz, size }]；o、d：射線起點與方向（d.y 要朝下）
+export function rayCity(tiles, o, d) {
+  if (d.y >= 0) return null; const top = Math.max(0, ...tiles.map(t => t.index.top)); const end = -o.y / d.y; const flat = Math.hypot(d.x, d.z);
+  const step = 0.15 / Math.max(0.15, flat);
+  for (let t = Math.max(0, (top - o.y) / d.y); t < end; t += step) {
+    const x = o.x + d.x * t, y = o.y + d.y * t, z = o.z + d.z * t; const k = `${Math.floor(x / CELL)},${Math.floor(z / CELL)}`;
+    for (const q of tiles) { const c = q.index.cells.get(k); if (c && c.some(b => y <= b.h && y >= b.base && inPoly(x, z, b))) return { x, y, z }; }
+  }
+  return { x: o.x + d.x * end, y: 0, z: o.z + d.z * end };
+}
+// 半徑 R 內的街邊取樣點，間隔 gap；同一格只留一個，離中心近的排前面
+export function streetSamples(maps, cx, cz, R, gap) {
+  const out = new Map();
+  maps.forEach(m => m.roads.forEach(r => {
+    if (!FRONTAGE[r.cls] || r.bridge || r.building) return; const p = r.pts;
+    for (let i = 0; i + 3 < p.length; i += 2) {
+      const dx = p[i + 2] - p[i], dz = p[i + 3] - p[i + 1], L = Math.hypot(dx, dz); if (L < 1e-6) continue;
+      for (let t = Math.min(gap, L) / 2; t < L; t += gap) {
+        const x = p[i] + dx / L * t, z = p[i + 1] + dz / L * t, d = Math.hypot(x - cx, z - cz); if (d > R) continue;
+        const key = `${Math.floor(x / gap)},${Math.floor(z / gap)}`; if (!out.has(key)) out.set(key, { key, x: x - dz / L * 0.1, z: z + dx / L * 0.1, d });
+      }
+    }
+  }));
+  return [...out.values()].sort((a, b) => a.d - b.d);
+}
+
 // ---------- 周邊環境 → 地段 ----------
 const near = (x, z, p, r) => Math.hypot(p.x - x, p.z - z) <= r;
 const FOOD = { restaurant: 1, fast_food: 1, cafe: 1, bar: 1, beer: 1, ice_cream: 1 };

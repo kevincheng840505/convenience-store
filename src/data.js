@@ -95,18 +95,18 @@ export const CAT_NAMES = { cold: '冷藏飲料', shelf: '常溫商品', fresh: '
 // ---------- 陳列設備 ----------
 // w × d：佔幾格（面向前方時）；slots：可放幾種商品；tiers：每個欄位在第幾層（eye＝視線高度）
 export const FIXTURES = {
-  shelf:   { name: '雙層貨架',   w: 2, d: 1, cost: 12000, cats: ['shelf'],  slots: 4, cap: 30, tiers: ['eye', 'eye', 'low', 'low'], color: '#e8d2a8', h: 1.5 },
+  shelf:   { name: '雙層貨架',   w: 2, d: 1, cost: 12000, cats: ['shelf'],  slots: 4, cap: 30, tiers: ['eye', 'eye', 'low', 'low'], color: '#f4f7f6', h: 1.5 },
   fridge:  { name: '飲料冷藏櫃', w: 2, d: 1, cost: 38000, cats: ['cold'],   slots: 4, cap: 30, tiers: ['eye', 'eye', 'low', 'low'], color: '#cfe8f5', h: 1.9 },
   chiller: { name: '開放鮮食櫃', w: 2, d: 1, cost: 32000, cats: ['fresh'],  slots: 3, cap: 16, tiers: ['eye', 'eye', 'eye'], color: '#e6f2ea', h: 1.4 },
   freezer: { name: '臥式冰櫃',   w: 2, d: 1, cost: 26000, cats: ['frozen'], slots: 2, cap: 24, tiers: ['low', 'low'], color: '#dfefff', h: 0.9 },
-  hot:     { name: '熱食台',     w: 1, d: 1, cost: 22000, cats: ['hot'],    slots: 2, cap: 30, tiers: ['eye', 'eye'], color: '#f2c9a0', h: 1.1, needCounter: true },
-  rack:    { name: '書報架',     w: 1, d: 1, cost: 6000,  cats: ['book'],   slots: 3, cap: 15, tiers: ['eye', 'eye', 'low'], color: '#d8c4e8', h: 1.5 },
+  hot:     { name: '熱食台',     w: 1, d: 1, cost: 22000, cats: ['hot'],    slots: 2, cap: 30, tiers: ['eye', 'eye'], color: '#eef1f0', h: 1.1, needCounter: true },
+  rack:    { name: '書報架',     w: 1, d: 1, cost: 6000,  cats: ['book'],   slots: 3, cap: 15, tiers: ['eye', 'eye', 'low'], color: '#e3e8ea', h: 1.5 },
   coffee:  { name: '咖啡機',     w: 1, d: 1, cost: 45000, cats: ['coffee'], slots: 1, cap: 200, tiers: ['eye'], color: '#5a4a44', h: 1.3, needCounter: true },
-  counter: { name: '收銀櫃台',   w: 2, d: 1, cost: 20000, cats: [], slots: 0, cap: 0, tiers: [], color: '#c08850', h: 1.0, isCounter: true },
+  counter: { name: '收銀櫃台',   w: 2, d: 1, cost: 20000, cats: [], slots: 0, cap: 0, tiers: [], color: '#eef1f0', h: 1.0, isCounter: true },
   // 服務設施（第 3 階段）：不放商品，帶來額外客人（見 SERVICES）。fixed＝廠商合約設備，只能移動、不能賣掉，套用建議配置也不會被拆
   atm:     { name: 'ATM 提款機', w: 1, d: 1, cost: 15000, cats: [], slots: 0, cap: 0, tiers: [], color: '#2f6db5', h: 1.7, service: true, fixed: true },
   parcel:  { name: '包裹櫃',     w: 2, d: 1, cost: 18000, cats: [], slots: 0, cap: 0, tiers: [], color: '#e0a030', h: 1.9, service: true, fixed: true },
-  seats:   { name: '座位區',     w: 2, d: 1, cost: 16000, cats: [], slots: 0, cap: 0, tiers: [], color: '#c8a070', h: 1.0, service: true },
+  seats:   { name: '座位區',     w: 2, d: 1, cost: 16000, cats: [], slots: 0, cap: 0, tiers: [], color: '#ffd91f', h: 1.0, service: true },
   copier:  { name: '多功能事務機', w: 1, d: 1, cost: 24000, cats: [], slots: 0, cap: 0, tiers: [], color: '#e8e8e8', h: 1.2, service: true },
 };
 export const TIER_MULT = { eye: 1.25, low: 0.8 };
