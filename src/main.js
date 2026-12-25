@@ -1095,7 +1095,7 @@ async function startDay() {
       const rev = done.reduce((a, c) => a + c.bought.reduce((b, x) => b + x.price, 0), 0);
       const inStore = rp.customers.filter(c => c.t0 <= t && (c.t1 == null || c.t1 > t)).length;
       const live = $('#live'); if (live && !live.dataset.k) { live.dataset.k = 1; }
-      const lv = $('#livestat') || (() => { const d = document.createElement('div'); d.id = 'livestat'; d.className = 'live'; $('#live').after(d); layout(); return d; })();
+      const lv = $('#livestat') || (() => { const d = document.createElement('div'); d.id = 'livestat'; d.className = 'live'; $('#live').after(d); setTimeout(layout, 0); return d; })(); // 收銀台變高了，抽屜要跟著往上移
       lv.innerHTML = `店內 <b>${inStore}</b> 人　結帳 <b>${done.length}</b>　營收 <b>${money(rev)}</b>`;
     },
     onDone: res,
