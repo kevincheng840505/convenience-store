@@ -58,6 +58,8 @@ npm start          # 等同 python3 -m http.server 8080
 | `src/empire.js` / `src/stamps.js` | 地段稱號、城市影響力、收購對手舊店／集章冊 |
 | `src/challenge.js` / `src/tutorial.js` / `src/slots.js` | 每週挑戰與本機排行榜／新手教學／存檔槽與自動備份 |
 | `sw.js` / `manifest.webmanifest` / `icons/` | PWA：離線快取、安裝資訊、圖示 |
+| `src/promo.js` | 宣傳活動：解鎖、費用、效果、重複辦的疲乏（數值在 `data.js` 的 `PROMOS`） |
+| `src/sound.js` | 音效：用 Web Audio 現場合成，沒有音檔；第一次點擊後才會出聲 |
 | `src/render3d.js` | Three.js 3D 畫面：城市、店內、人物、營業動畫 |
 | `src/main.js` | 介面與遊戲流程 |
 | `vendor/` | Three.js r170（MIT 授權，見 `vendor/THREE-LICENSE`） |
@@ -67,6 +69,10 @@ npm test   # 跑模擬的單元測試
 node tests/balance-harness.js --games 30   # 平衡數據：破產率、存活月數、競爭店曲線、任務獎勵、六都解鎖與租金
 node tests/balance-harness.js --diff mom --bot expand   # 只跑一種（expand＝會解鎖城市、裝服務設施、升店長的機器人）
 ```
+
+## 3D 效能
+
+手機的瓶頸是每個畫面的繪製次數，所以店內盡量合併：`bake()` 把同一個模型裡單色的方塊併成一個 Mesh（顏色寫進頂點），`cachedModel()` 讓同款設備、同樣打扮的人共用幾何，全店商品是一個 `InstancedMesh`。加新模型時照舊用 `box()` 組，最後 `bake()` 一次；會單獨動的零件標 `userData.keep`。畫面連續慢於每秒 30 張時，`_pace()` 會自動降解析度。
 
 ## 介面風格
 

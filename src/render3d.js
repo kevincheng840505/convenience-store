@@ -36,6 +36,49 @@ const BULB = shared(new THREE.SphereGeometry(0.05, 6, 6));
 // 只有夠大的東西才投影子，層板、窗戶、小裝飾不進陰影貼圖
 const box = (w, h, d, m, x = 0, y = 0, z = 0) => { const o = new THREE.Mesh(BOX, m); o.scale.set(w, h, d); o.position.set(x, y, z); o.castShadow = h >= 0.3 && Math.max(w, d) >= 0.3; o.receiveShadow = true; return o; };
 
+// ---------- 合併零件：一個模型裡同材質的方塊併成一個 Mesh，畫一次就好 ----------
+// 手機的瓶頸是「一個畫面要下幾次繪製指令」。單色的零件把顏色寫進頂點，全部共用 PAINT 一個材質；
+// 透明、發光、有貼圖的照材質各併一組。Sprite、多材質的 Mesh、標了 keep 的（會動的腳）原樣留著
+const PAINT = shared(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75, metalness: 0.02 }));
+const isPlain = (m) => m.isMeshStandardMaterial && m.userData.shared && !m.transparent && !m.wireframe && m.roughness === 0.75 && m.metalness === 0.02 && m.emissive.getHex() === 0;
+function bake(root) {
+  root.updateMatrixWorld(true); const inv = root.matrixWorld.clone().invert(); const groups = new Map(); const gone = [];
+  root.traverse(o => {
+    if (!o.isMesh || o.isInstancedMesh || Array.isArray(o.material) || o.material.map || o.userData.keep || !o.visible) return;
+    const m = isPlain(o.material) ? PAINT : o.material; if (!groups.has(m)) groups.set(m, []); groups.get(m).push(o); gone.push(o);
+  });
+  if (gone.length < 2) return root;
+  const N = new THREE.Matrix3(), M = new THREE.Matrix4(), v = new THREE.Vector3();
+  const made = [...groups].map(([mat, list]) => {
+    const nv = list.reduce((a, o) => a + o.geometry.attributes.position.count, 0), ni = list.reduce((a, o) => a + (o.geometry.index?.count ?? o.geometry.attributes.position.count), 0);
+    const P = new Float32Array(nv * 3), Q = new Float32Array(nv * 3), C = mat === PAINT ? new Float32Array(nv * 3) : null, I = new (nv > 65535 ? Uint32Array : Uint16Array)(ni);
+    let a = 0, b = 0;
+    for (const o of list) {
+      const g = o.geometry, gp = g.attributes.position, gn = g.attributes.normal, c = o.material.color; M.multiplyMatrices(inv, o.matrixWorld); N.getNormalMatrix(M);
+      for (let i = 0; i < gp.count; i++) {
+        v.fromBufferAttribute(gp, i).applyMatrix4(M).toArray(P, (a + i) * 3); v.fromBufferAttribute(gn, i).applyMatrix3(N).normalize().toArray(Q, (a + i) * 3);
+        if (C) c.toArray(C, (a + i) * 3);
+      }
+      const n = g.index ? g.index.count : gp.count; for (let i = 0; i < n; i++) I[b + i] = a + (g.index ? g.index.getX(i) : i);
+      a += gp.count; b += n;
+    }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.BufferAttribute(Q, 3)); if (C) g.setAttribute('color', new THREE.BufferAttribute(C, 3)); g.setIndex(new THREE.BufferAttribute(I, 1));
+    const o = new THREE.Mesh(g, mat); o.castShadow = !mat.transparent && list.some(x => x.castShadow); o.receiveShadow = list.some(x => x.receiveShadow); return o;
+  });
+  gone.forEach(o => { o.removeFromParent(); if (!o.geometry.userData.shared) o.geometry.dispose(); });
+  root.add(...made); return root;
+}
+// 同一種模型只合併一次，之後拿同一份幾何來用（件數有上限，換很多次招牌色也不會一直長）
+const MODELS = new Map();
+function cachedModel(key, build) {
+  let m = MODELS.get(key);
+  if (!m) {
+    if (MODELS.size > 160) { MODELS.forEach(o => o.traverse(x => x.geometry?.userData.model && x.geometry.dispose())); MODELS.clear(); } // 還在畫面上的下次畫會自動重新上傳
+    m = bake(build()); m.traverse(o => { if (o.geometry && !o.isSprite && !o.geometry.userData.shared) { shared(o.geometry); o.geometry.userData.model = true; } }); MODELS.set(key, m);
+  }
+  return m.clone();
+}
+
 function canvasTex(w, h, draw) {
   const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d'), w, h);
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t;
@@ -87,12 +130,15 @@ const GEO = {
   body: shared(new THREE.CapsuleGeometry(0.15, 0.22, 4, 10)), head: shared(new THREE.SphereGeometry(0.19, 16, 12)),
   hair: shared(new THREE.SphereGeometry(0.2, 16, 10, 0, TAU, 0, Math.PI * 0.55)), eye: shared(new THREE.SphereGeometry(0.025, 6, 6)), blush: shared(new THREE.SphereGeometry(0.03, 6, 6)),
 };
+// 身體整個合併成一塊（同樣打扮的人共用），只有兩隻腳會動、分開放
 export function makePerson({ shirt = '#4a8', skin = '#f6d3b0', hair = '#2b1d14', apron = false, female = false } = {}) {
-  const g = new THREE.Group();
-  const legs = new THREE.Group();
+  const g = cachedModel(['person', shirt, skin, hair, apron && accentColor, female].join(), () => personBody({ shirt, skin, hair, apron, female }));
   const legM = matCache('#3a3530');
   const l1 = box(0.1, 0.28, 0.1, legM, -0.07, 0.14, 0); const l2 = box(0.1, 0.28, 0.1, legM, 0.07, 0.14, 0);
-  legs.add(l1, l2); g.add(legs);
+  l1.castShadow = l2.castShadow = false; g.add(l1, l2); g.userData = { l1, l2 }; return g;
+}
+function personBody({ shirt, skin, hair, apron, female }) {
+  const g = new THREE.Group();
   const body = new THREE.Mesh(GEO.body, matCache(shirt)); body.position.y = 0.5; body.castShadow = true; g.add(body);
   if (apron) { const a = box(0.22, 0.24, 0.04, matCache(accentColor), 0, 0.46, 0.14); g.add(a); }
   const head = new THREE.Mesh(GEO.head, matCache(skin)); head.position.y = 0.88; head.castShadow = true; g.add(head);
@@ -104,7 +150,6 @@ export function makePerson({ shirt = '#4a8', skin = '#f6d3b0', hair = '#2b1d14',
   const e2 = e1.clone(); e2.position.x = 0.07; g.add(e1, e2);
   const blush = matCache('#f3a0a0');
   const b1 = new THREE.Mesh(GEO.blush, blush); b1.position.set(-0.11, 0.83, 0.15); const b2 = b1.clone(); b2.position.x = 0.11; g.add(b1, b2);
-  g.userData = { l1, l2 };
   return g;
 }
 
@@ -112,7 +157,6 @@ export function makePerson({ shirt = '#4a8', skin = '#f6d3b0', hair = '#2b1d14',
 // 每種設備一筆定義，傳入 { W, D, H, color }（實際寬、深、高與代表色）：
 //   parts：組成的方塊 [寬, 高, 深, 顏色, x, y, z, 材質參數?]
 //   slots：每格商品擺放的位置 { x, y, w, h, flat?, mag? }（flat＝平放兩排，mag＝書報直立）
-//   light：櫃內燈 [x, y, z]
 // BRAND 是佔位字，畫的時候換成玩家的招牌色：設備頂端的色條跟招牌同一套
 const BRAND = 'brand', BASE = '#eef1f0', BOARD = '#ffffff', RAIL = '#ffd91f';
 let brandColor = '#3f8f4a', accentColor = '#f0731f';
@@ -129,11 +173,13 @@ const FIXTURE_MODELS = {
   },
   fridge: {
     parts: ({ W, D, H }) => [
-      [W, H, D, '#e9f1f5', 0, H / 2, -0.02], [W - 0.1, H - 0.25, 0.02, '#bfe8ff', 0, H / 2, D / 2 + 0.02, { transparent: true, opacity: 0.25, roughness: 0.1 }],
+      // 空心的櫃子，隔著玻璃看得到商品；櫃內的燈用會發光的背板，不用真的光源（每盞光源都會拖慢整個畫面）
+      [W, H, 0.06, '#e9f1f5', 0, H / 2, -D / 2], [0.05, H, D, '#e9f1f5', -W / 2 + 0.025, H / 2, 0], [0.05, H, D, '#e9f1f5', W / 2 - 0.025, H / 2, 0], [W, 0.18, D, '#e9f1f5', 0, 0.09, 0], [W, 0.05, D, '#e9f1f5', 0, H - 0.2, 0],
+      [W - 0.1, H - 0.38, 0.02, '#eaf7ff', 0, H / 2 - 0.02, -D / 2 + 0.045, { emissive: '#bfe6ff', emissiveIntensity: 0.55 }],
+      [W - 0.1, H - 0.38, 0.02, '#bfe8ff', 0, H / 2 - 0.02, D / 2, { transparent: true, opacity: 0.18, roughness: 0.1 }],
       [W + 0.01, 0.19, D + 0.02, BRAND, 0, H - 0.085, 0], ...[0.2, 0.95].map(y => [W - 0.1, 0.03, D - 0.1, '#cfd8dc', 0, y, 0]),
     ],
     slots: ({ W }) => twoTier(W, 0.15, 0.98, 0.23, 0.34),
-    light: ({ H }) => [0, H - 0.4, 0.2],
   },
   chiller: {
     parts: ({ W, D, H, color }) => [
@@ -195,38 +241,34 @@ const FIXTURE_MODELS = {
 // 城市影響力圖層的顏色
 const INF_COLORS = { mine: '#4fc05a', rival: '#3a7ad8', both: '#e8a33a' };
 function fixtureModel(type) {
-  const F = FIXTURES[type], def = FIXTURE_MODELS[type]; const g = new THREE.Group();
-  const size = { W: F.w - 0.08, D: F.d - 0.12, H: F.h, color: F.color };
-  def.parts(size).forEach(([w, h, d, color, x, y, z, extra]) => g.add(box(w, h, d, matCache(color === BRAND ? brandColor : color === 'accent' ? accentColor : color, extra), x, y, z)));
-  if (def.light) { const lamp = new THREE.PointLight('#dff4ff', 0.6, 1.6); lamp.position.set(...def.light(size)); lamp.visible = !lowQuality; g.add(lamp); }
+  const F = FIXTURES[type], def = FIXTURE_MODELS[type]; const size = { W: F.w - 0.08, D: F.d - 0.12, H: F.h, color: F.color };
+  const g = cachedModel(['fix', type, brandColor, accentColor].join(), () => {
+    const m = new THREE.Group(); def.parts(size).forEach(([w, h, d, color, x, y, z, extra]) => m.add(box(w, h, d, matCache(color === BRAND ? brandColor : color === 'accent' ? accentColor : color, extra), x, y, z))); return m;
+  });
   g.userData.slots = def.slots ? def.slots(size) : [];
   return g;
 }
 
-// 每格畫幾個商品只看「庫存等級」；等級沒變就不重建。回傳有沒有動到畫面
-function fillSlotMeshes(g, f) {
-  const F = FIXTURES[f.type]; let changed = false;
-  const cells = (g.userData.prodCells ||= []);
+// 全店的商品是一個 InstancedMesh：每格固定佔 GOODS 個位置，畫幾個看「庫存等級」，等級沒變就不動。回傳有沒有動到畫面
+const GOODS = 6;
+const GOODS_MAT = shared(new THREE.MeshStandardMaterial({ roughness: 0.75, metalness: 0.02 }));
+const HIDE = new THREE.Matrix4().makeScale(0, 0, 0), _m = new THREE.Matrix4(), _c = new THREE.Color();
+function fillSlots(mesh, g, f) {
+  const F = FIXTURES[f.type]; let changed = false; const levels = (g.userData.levels ||= []);
   g.userData.slots.forEach((sl, i) => {
     const pid = f.slots[i]; const fill = pid && F.cap ? Math.min(1, (f.stock?.[i] || 0) / F.cap) : 0;
     const cols = 3, rows = sl.flat ? 2 : 1;
     const n = Math.ceil(fill * cols * rows);
     const level = n ? pid + ':' + n : '';
-    if ((cells[i]?.level || '') === level) return;
-    changed = true;
-    if (cells[i]) g.remove(cells[i].group); // 商品方塊的幾何與材質都是共用的，不必 dispose
-    if (!n) { cells[i] = null; return; }
-    const pg = new THREE.Group(); g.add(pg); cells[i] = { level, group: pg };
-    const m = matCache(PROD[pid].color);
-    for (let k = 0; k < n; k++) {
-      const c = k % cols, r = Math.floor(k / cols);
-      const bw = sl.w / cols - 0.02;
-      const o = sl.mag ? box(bw, sl.h, 0.03, m, sl.x - sl.w / 2 + bw / 2 + c * (bw + 0.02), sl.y + sl.h / 2, -F.d / 2 + 0.2)
-        : sl.flat ? box(bw, sl.h, 0.18, m, sl.x - sl.w / 2 + bw / 2 + c * (bw + 0.02), sl.y + sl.h / 2, -0.12 + r * 0.22)
-          : box(bw, sl.h, 0.25, m, sl.x - sl.w / 2 + bw / 2 + c * (bw + 0.02), sl.y + sl.h / 2, 0.05);
-      o.castShadow = false; o.userData.fid = f.id; pg.add(o);
+    if ((levels[i] || '') === level) return;
+    changed = true; levels[i] = level; const at = g.userData.goods + i * GOODS, bw = sl.w / cols - 0.02; if (n) _c.set(PROD[pid].color);
+    for (let k = 0; k < GOODS; k++) {
+      if (k >= n) { mesh.setMatrixAt(at + k, HIDE); continue; }
+      const c = k % cols, r = Math.floor(k / cols); const d = sl.mag ? 0.03 : sl.flat ? 0.18 : 0.25, z = sl.mag ? -F.d / 2 + 0.2 : sl.flat ? -0.12 + r * 0.22 : 0.05;
+      _m.makeScale(bw, sl.h, d).setPosition(sl.x - sl.w / 2 + bw / 2 + c * (bw + 0.02), sl.y + sl.h / 2, z); mesh.setMatrixAt(at + k, _m.premultiply(g.matrix)); mesh.setColorAt(at + k, _c);
     }
   });
+  if (changed) { mesh.instanceMatrix.needsUpdate = true; if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true; }
   return changed;
 }
 
@@ -252,7 +294,7 @@ export class World {
     this.ray = new THREE.Raycaster(); this.mouse = new THREE.Vector2();
     this.root = new THREE.Group(); this.scene.add(this.root);
     this.hemi = new THREE.HemisphereLight('#f7fbff', '#8d949c', 1.3); this.scene.add(this.hemi);
-    this.sun = new THREE.DirectionalLight('#fff9ee', 2.2); this.sun.castShadow = true; this.sun.shadow.mapSize.set(2048, 2048);
+    this.sun = new THREE.DirectionalLight('#fff9ee', 2.2); this.sun.castShadow = true; { const n = matchMedia('(pointer: coarse)').matches ? 1024 : 2048; this.sun.shadow.mapSize.set(n, n); } // 手機的影子貼圖小一號
     this.sun.shadow.bias = -0.0005; this.scene.add(this.sun); this.scene.add(this.sun.target);
     this.mode = null; this.handlers = {}; this.tool = null; this.ghost = null;
     this.clockFn = null; this.anim = null;
@@ -269,14 +311,20 @@ export class World {
     this._dirty = true; if (scene) this._sceneDirty = true;
     if (!this._looping) { this._looping = true; requestAnimationFrame((t) => this._frame(t)); }
   }
-  // 畫質：low＝不畫陰影、不開冷藏櫃燈光、解析度 1 倍
+  // 畫質：low＝不畫陰影、解析度 1 倍
   setQuality(q) {
     this.quality = q; lowQuality = q === 'low';
     this.sun.castShadow = !lowQuality && this.mode !== 'map';
     if (lowQuality && this.sun.shadow.map) { this.sun.shadow.map.dispose(); this.sun.shadow.map = null; }
-    this.scene.traverse(o => { if (o.isPointLight) o.visible = !lowQuality; });
-    this.renderer.setPixelRatio(lowQuality ? 1 : Math.min(2, window.devicePixelRatio || 1));
+    this._ratio = Math.min(2, window.devicePixelRatio || 1); this.renderer.setPixelRatio(lowQuality ? 1 : this._ratio);
     this.resize();
+  }
+  // 自動降解析度：連續動的畫面平均慢於每秒 30 張，就把解析度降一級（最低 1 倍）；重新切畫質會恢復
+  _pace(now) {
+    const dt = now - (this._last || 0); this._last = now; if (lowQuality || !(dt > 0 && dt < 250)) { this._slow = null; return; } // 剛醒來或切走分頁不算
+    const q = (this._slow ||= { n: 0, ms: 0 }); q.n++; q.ms += dt; if (q.n < 45) return;
+    const avg = q.ms / q.n; this._slow = null; if (avg < 34 || this._ratio <= 1) return;
+    this._ratio = Math.max(1, this._ratio - 0.35); this.renderer.setPixelRatio(this._ratio); this.resize();
   }
   resize() {
     const p = this.canvas.parentElement; const w = p.clientWidth, h = p.clientHeight;
@@ -322,7 +370,7 @@ export class World {
   clear() {
     if (this.mode === 'map') this._leaveMap();
     this.scene.remove(this.root); disposeTree(this.root);
-    this.root = new THREE.Group(); this.scene.add(this.root); this.ghost = null; this.agents = null; this.anim = null; this.wake();
+    this.root = new THREE.Group(); this.scene.add(this.root); this.ghost = null; this.goods?.dispose(); this.goods = null; this.agents = null; this.anim = null; this.wake();
   }
   // ===== 真實城市地圖 =====
   // ghost：正在看的地塊（還沒開店）；areas：畫出每家店 300 公尺的商圈。地圖物件會留著，進店裡再回來不用重新載入
@@ -372,7 +420,7 @@ export class World {
     g.add(box(0.07, 0.42, 0.2, matCache(sc.main, { emissive: sc.main, emissiveIntensity: 0.5 }), 0.96, 0.72, 0.4), box(0.075, 0.07, 0.205, matCache(sc.accent), 0.96, 0.56, 0.4)); // 側招
     [-0.5, -0.15].forEach(x => g.add(box(0.24, 0.13, 0.2, matCache('#dfe5e6'), x, 0.6, -0.15)));
     if (mine && this.look?.winter) this._bulbs(g, 1.8, 0.6, 0.53);
-    if (st) this._miniDecor(g, st.decor); return g;
+    if (st) this._miniDecor(g, st.decor); return bake(g);
   }
   redrawSigns() { this._fasciaCache?.clear(); this.map?.redrawLabels(); this.wake(); }
   // 招牌材質：同樣的店名和顏色只畫一次
@@ -423,12 +471,12 @@ export class World {
     }
     // 方位：北在上
     const north = textSprite('▲ 北', { bg: 'rgba(40,60,90,.85)', fg: '#fff', size: 32, scale: 2.4 }); north.position.set(cx, 0.8, -SP * 0.95); this.root.add(north);
-    this.lotMeshes = [];
+    bake(this.root); this.lotMeshes = [];
     const sc = this._sign();
     s.lots.filter(l => (l.city || HOME_CITY) === cid && !l.real).forEach(l => {
       const D = DISTRICTS[l.district]; const x = l.x * SP, z = l.y * SP;
       const g = new THREE.Group(); g.position.set(x, 0, z);
-      const tile = box(2.7, 0.14, 2.7, matCache(D.color), 0, 0.07, 0); tile.userData.lotId = l.id; g.add(tile); this.lotMeshes.push(tile);
+      const tile = box(2.7, 0.14, 2.7, matCache(D.color), 0, 0.07, 0); tile.userData.lotId = l.id; tile.userData.keep = true; g.add(tile); this.lotMeshes.push(tile);
       g.add(box(2.9, 0.06, 2.9, matCache('#d8d2c4'), 0, 0.03, 0));
       this._decorate(g, l.district, l);
       const mine = s.stores.find(st => st.lotId === l.id); const riv = s.rival.stores.find(r => r.lotId === l.id);
@@ -453,7 +501,7 @@ export class World {
         [[0, -1.3, 2.8, 0.2], [0, 1.3, 2.8, 0.2], [-1.3, 0, 0.2, 2.8], [1.3, 0, 0.2, 2.8]].forEach(([x, z, w, d]) => { const b = box(w, 0.05, d, M, x, 0.17, z); b.castShadow = false; g.add(b); });
       }
       if (l.id === selId) { const ring = new THREE.Mesh(new THREE.RingGeometry(1.55, 1.75, 40), SELECT_MAT); ring.rotation.x = -Math.PI / 2; ring.position.y = 0.2; g.add(ring); this.selRing = ring; }
-      this.root.add(g);
+      this.root.add(bake(g));
     });
     // 在真實地圖上選的店：畫在最近那一格前面的路上（同一格有好幾家就往旁邊排）
     const taken = {};
@@ -471,7 +519,7 @@ export class World {
       const g = new THREE.Group(); g.position.set(L.x * SP - 1.05, 0.14, L.y * SP - 1.05);
       this._landmark(g, L.kind);
       const lab = textSprite('📍' + L.name, { bg: '#ffd91f', fg: '#15231e', size: 30, scale: 2.0 }); lab.position.set(0.6, 2.6, 0.6); g.add(lab);
-      this.root.add(g);
+      this.root.add(bake(g));
     });
     // 行政區名：浮在該區格子中心的上方
     areaCenters(cid).forEach(a => {
@@ -580,6 +628,7 @@ export class World {
     if (this.look?.winter) { const lg = new THREE.Group(); lg.position.set(W / 2, 0, D + 0.12); this._bulbs(lg, Math.min(W - 0.4, 6), 2.15, 0); this.root.add(lg); }
     // 門口地墊與入口標示
     const mat2 = box(2, 0.02, 0.8, matCache(sc.main), st.door + 1, 0.01, D - 0.4); mat2.castShadow = false; this.root.add(mat2);
+    bake(this.root); // 牆、玻璃、人行道、裝飾：靜態的全部併起來
     // 動線熱度圖層
     this.heat = new THREE.Group(); this.root.add(this.heat);
     // 設備
@@ -595,12 +644,15 @@ export class World {
   }
   renderFixtures(bad = []) {
     const st = this.store; clearLayer(this.fixLayer); this.fixGroups.clear(); this.wake();
-    const badSet = new Set(bad);
+    const badSet = new Set(bad); let slots = 0; st.fixtures.forEach(f => { slots += FIXTURES[f.type].slots || 0; });
+    if (this.goods) { this.root.remove(this.goods); this.goods.dispose(); }
+    const goods = this.goods = new THREE.InstancedMesh(BOX, GOODS_MAT, Math.max(1, slots * GOODS)); goods.receiveShadow = true; goods.frustumCulled = false; goods.count = slots * GOODS; slots = 0;
+    for (let i = 0; i < goods.count; i++) { goods.setMatrixAt(i, HIDE); goods.setColorAt(i, _c); } this.root.add(goods);
     st.fixtures.forEach(f => {
       const g = fixtureModel(f.type); const p = fixtureWorldPos(f);
       g.position.set(p.x, 0, p.z); g.rotation.y = rotY(f.rot);
+      g.userData.goods = slots * GOODS; slots += FIXTURES[f.type].slots || 0; g.updateMatrix(); fillSlots(goods, g, f);
       g.traverse(o => { o.userData.fid = f.id; });
-      fillSlotMeshes(g, f); g.traverse(o => { o.userData.fid = f.id; });
       if (badSet.has(f.id)) { const warn = textSprite('⚠ 走不到／要貼櫃台', { bg: '#c0392b', fg: '#fff', size: 26, scale: 0.9 }); warn.position.set(0, FIXTURES[f.type].h + 0.5, 0); g.add(warn); }
       if (this.selected === f.id) { const ring = box(FIXTURES[f.type].w + 0.2, 0.03, FIXTURES[f.type].d + 0.2, SELECT_MAT, 0, 0.02, 0); g.add(ring); }
       this.fixLayer.add(g); this.fixGroups.set(f.id, g);
@@ -611,7 +663,7 @@ export class World {
       const g = this.fixGroups.get(f.id); if (!g) return;
       if (stockMap && !stockMap[f.id]) return; // 快照只記有變的貨架
       const tmp = { ...f, stock: stockMap ? stockMap[f.id] : f.stock };
-      if (fillSlotMeshes(g, tmp)) this.wake();
+      if (fillSlots(this.goods, g, tmp)) this.wake();
     });
   }
   showStaff(list) { // list: [{name, look, at:[x,z], face}]
@@ -779,10 +831,11 @@ export class World {
     };
   }
   _frame(now) {
+    this._pace(now);
     if (this.anim) { this.anim(now); this._dirty = this._sceneDirty = true; }
     if (this.fly) this.fly(now);
     this.controls.update(); // 鏡頭還在動（含慣性滑動）會發 change 事件 → wake
-    if (!this._dirty) { this._looping = false; return; }
+    if (!this._dirty) { this._looping = false; this._last = 0; this._slow = null; return; }
     if (this._sceneDirty) this.renderer.shadowMap.needsUpdate = true;
     this._dirty = this._sceneDirty = false;
     this.renderer.render(this.scene, this.camera);

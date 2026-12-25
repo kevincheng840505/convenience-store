@@ -13,6 +13,7 @@ import { decorBonus } from './shop.js';
 import { key, accessCells, entryCells, canPlace, navOf, pathFrom, checkLayout } from './grid.js';
 import * as X from './staffx.js';
 import { addBuyout, buyoutFor } from './empire.js';
+import { promoEffect, endPromo } from './promo.js';
 
 // 格子邏輯搬到 grid.js，這裡照樣匯出，外面用 G.xxx 的地方不用改
 export { footprint, accessCells, entryCells, occupancy, canPlace, walkGrid, bfs, navOf, counterNear, checkLayout } from './grid.js';
@@ -27,6 +28,7 @@ export { buyDecor, removeDecor, decorBonus, buyLook, setLook, payPoints, pointsT
 export { unlockCheck } from './cities.js';
 export { specialty, seniority, rarity, rarityScore, managerOf, isManager, promote, demote, promoteBlockers, canRetire, retire, snapshot } from './staffx.js';
 export { districtShare, districtTier, districtTitleName, districtTitleList, checkDistrictTitles, influence, buyoutFor, buyoutPrice } from './empire.js';
+export { promoCost, promoFresh, promoBlock, startPromo, cancelPromo, promoEffect } from './promo.js';
 export { stampCells, stampCount, stampTitles } from './stamps.js';
 export { tutorialStep, tutorialSeen, tutorialAdvance, skipTutorial } from './tutorial.js';
 
@@ -297,6 +299,18 @@ export function toggleShift(s, st, shift, pid) {
   if (sh.length >= 3) return '一班最多 3 個人';
   sh.push(pid); return null;
 }
+// 幫忙排班：空著的班次先用沒排班的員工，不夠就從應徵者裡錄取平均能力最好的。回傳 { hired, left }（left＝還缺人的班數）
+export function autoStaff(s, st) {
+  let hired = 0;
+  for (const shift of [2, 0, 1]) { // 大夜最難找人（工讀生不能排），先排
+    if (st.schedule[shift].length) continue;
+    const ok = (p) => !(shift === 2 && p.trait === 'student'), best = (a, b) => staffLevel(b) - staffLevel(a);
+    let p = s.staff.filter(x => !staffStore(s, x.id) && ok(x)).sort(best)[0];
+    if (!p) { const c = s.candidates.filter(ok).sort(best)[0]; if (c && !hire(s, c.id)) { p = c; hired++; } }
+    if (p) toggleShift(s, st, shift, p.id);
+  }
+  return { hired, left: st.schedule.filter(sh => !sh.length).length };
+}
 export const trainCost = (p, k) => 6000 * p[k];
 export function train(s, pid, k) {
   const p = s.staff.find(x => x.id === pid); if (!p) return;
@@ -344,10 +358,16 @@ export function suggest(s, pid) {
   want = Math.ceil(want * (b[pid] || 1) / (s.lastBoost?.[pid] || 1));
   return Math.max(0, want - s.warehouse[pid] - shelf);
 }
-export function autoBuy(s) {
-  let spent = 0; const before = s.cash; let msg = null;
+// keep：手上至少留多少現金不拿去進貨
+export function autoBuy(s, keep = 0) {
+  let spent = 0; s.cash -= keep; const before = s.cash; let msg = null;
   for (const p of PRODUCTS) { const q = suggest(s, p.id); if (q) { const e = buy(s, p.id, q); if (e) { msg = e; if (e === '資金不足') break; } } }
-  spent = before - s.cash; return { spent, msg };
+  spent = before - s.cash; s.cash += keep; return { spent, msg };
+}
+// 開門前自動補貨（s.autoStock 打開時）；月底那週先把房租留下來
+export function autoRestock(s) {
+  if (!s.autoStock) return null;
+  return autoBuy(s, s.week === 4 ? s.stores.reduce((a, st) => a + lotById(s, st.lotId).rent, 0) : 0);
 }
 export const whUpCost = (s) => 60000 + (s.whCap - 6000) * 10;
 export function upgradeWarehouse(s) { const c = whUpCost(s); if (s.cash < c) return '資金不足'; s.cash -= c; s.whCap += 3000; return null; }
@@ -369,7 +389,7 @@ export function boostsFor(s) {
   const m = s.month;
   if (m >= 6 && m <= 9) mul({ water: 1.4, tea: 1.3, soda: 1.3, popsicle: 2, icecream: 1.6, oden: 0.5 });
   if (m === 12 || m <= 2) mul({ oden: 1.8, egg: 1.4, coffee: 1.2, popsicle: 0.4, icecream: 0.5 });
-  mul(WEATHER[s.weather].boost); mul(festivalBoost(activeFestivals(s)).boost);
+  mul(WEATHER[s.weather].boost); mul(festivalBoost(activeFestivals(s)).boost); mul(promoEffect(s).boost);
   PRODUCTS.forEach(p => { if (p.season && !inSeason(p.id, m)) b[p.id] = OFF_SEASON_BOOST; }); // 過季：節慶加成也不算
   return b;
 }
@@ -403,7 +423,7 @@ export function storeTraffic(s, st) {
   const share = comp ? Math.min(1, me / (me + comp) * 1.35) : 1;
   // 等級與裝飾的人流加成都很小、有上限（見 data.js LEVEL_BONUS、DECOR_RULES）
   const bonus = 1 + levelTrafficBonus(s, st) + decorBonus(st).traffic;
-  return Math.round(lot.traffic * Math.min(1.4, me) * share * WEATHER[s.weather].traffic * festivalBoost(activeFestivals(s)).traffic * (st.harass ? 0.85 : 1) * bonus);
+  return Math.round(lot.traffic * Math.min(1.4, me) * share * WEATHER[s.weather].traffic * festivalBoost(activeFestivals(s)).traffic * (st.harass ? 0.85 : 1) * bonus * promoEffect(s).traffic);
 }
 
 // ---------- 服務設施（ATM、包裹櫃、座位區、事務機） ----------
@@ -432,6 +452,7 @@ export function simulateStore(s, st, boosts) {
   // 地方特色：這個城市的店有幾樣商品特別好賣（台北沒有，舊存檔的結果不變）
   const cb = CITIES[lot.city]?.boost;
   if (cb) { boosts = { ...boosts }; for (const k in cb) boosts[k] = (boosts[k] || 1) * cb[k]; }
+  const promo = promoEffect(s); const price = Object.fromEntries(Object.entries(st.prices).map(([k, v]) => [k, promo.price === 1 ? v : Math.max(1, Math.round(v * promo.price))])); // 這週實際的結帳價
   const layout = checkLayout(st);
   const badSet = new Set(layout.bad);
   const nav = navOf(st); const { grid, entry } = nav;
@@ -494,7 +515,7 @@ export function simulateStore(s, st, boosts) {
   const svc = serviceBonus(st, layout.bad);
   for (const [type, share] of Object.entries(D.mix)) {
     const T = CUSTOMER_TYPES[type];
-    const x = traffic * share * rnd(0.92, 1.08);
+    const x = traffic * share * promo.mix(type) * rnd(0.92, 1.08);
     const base = Math.round(x), n = svc.list.length ? Math.round(x * svc.mult(type)) : base;
     for (let i = 0; i < n; i++) {
       const h = weighted(T.hours.map((w, hh) => [hh, w]));
@@ -563,13 +584,13 @@ export function simulateStore(s, st, boosts) {
           let p = 0.03 * P.impulse * ((T.like[pid] || 0) * 0.6 + 0.4) * TIER_MULT[FIXTURES[f.type].tiers[i]] * (boosts[pid] || 1);
           if (nearCounter.has(f.id) && P.impulseZone) p *= 2.4; else if (nearCounter.has(f.id)) p *= 1.3;
           if (nearDoor.has(f.id)) p *= 1.15;
-          p *= buyProb(st.prices[pid] / P.ref * (0.6 + 0.4 * T.sens) - (st.rep - 50) / 400);
+          p *= buyProb(price[pid] / P.ref * (0.6 + 0.4 * T.sens) - (st.rep - 50) / 400);
           if (rand() < p) { impulseN++; take(f, i, pid, true); }
         });
       }
     };
     const take = (f, i, pid, imp) => {
-      f.stock[i]--; dirty.add(f); markLow(slotOf.get(f.id + ':' + i)); c.bought.push({ pid, price: st.prices[pid], f: f.id, imp });
+      f.stock[i]--; dirty.add(f); markLow(slotOf.get(f.id + ':' + i)); c.bought.push({ pid, price: price[pid], f: f.id, imp });
       c.emotes.push([t, imp ? '✨' : '🛒']);
     };
     const walk = (to) => {
@@ -583,15 +604,15 @@ export function simulateStore(s, st, boosts) {
       if (sp.browse) { tryImpulse(cur); continue; }
       visited.add(sp.f.id);
       const P = PROD[sp.pid];
-      if (sp.f.stock[sp.i] <= 0) { outN++; R.missed[sp.pid] = (R.missed[sp.pid] || 0) + 1; R.outN++; R.outLost += st.prices[sp.pid]; c.emotes.push([t, '😞']); continue; }
-      const ratio = st.prices[sp.pid] / P.ref * (0.55 + 0.45 * T.sens) - (st.rep - 50) / 400;
+      if (sp.f.stock[sp.i] <= 0) { outN++; R.missed[sp.pid] = (R.missed[sp.pid] || 0) + 1; R.outN++; R.outLost += price[sp.pid]; c.emotes.push([t, '😞']); continue; }
+      const ratio = price[sp.pid] / P.ref * (0.55 + 0.45 * T.sens) - (st.rep - 50) / 400;
       const pr = buyProb(ratio) * (FIXTURES[sp.f.type].tiers[sp.i] === 'low' ? 0.96 : 1);
       if (rand() < pr) take(sp.f, sp.i, sp.pid, false);
       else { priceyN++; c.emotes.push([t, '❓']); }
       // 在架前也可能順手拿同一座的其他東西
       sp.f.slots.forEach((pid, i) => {
         if (!pid || pid === sp.pid || impulseN >= 2 || sp.f.stock[i] <= 0 || wants.includes(pid)) return;
-        if (rand() < 0.04 * PROD[pid].impulse * TIER_MULT[FIXTURES[sp.f.type].tiers[i]] * buyProb(st.prices[pid] / PROD[pid].ref)) { impulseN++; take(sp.f, i, pid, true); }
+        if (rand() < 0.04 * PROD[pid].impulse * TIER_MULT[FIXTURES[sp.f.type].tiers[i]] * buyProb(price[pid] / PROD[pid].ref)) { impulseN++; take(sp.f, i, pid, true); }
       });
     }
     // 去結帳或直接離開
@@ -691,6 +712,7 @@ export function simulateDay(s) {
     d += (50 - st.rep) * 0.03;
     d += decorBonus(st).rep; // 裝飾：每週一點點口碑
     d += serviceBonus(st).rep + X.managerRep(s, st); // 座位區、店長：也是一點點
+    d += promoEffect(s).rep;
     d = clamp(d, -6, 6); st.rep = clamp(st.rep + d, 0, 100); R.repDelta = d;
     st.last = R; st.harass = 0; Rs.push(R);
     report.stores.push({ id: st.id, name: storeName(s, st), ...R });
@@ -716,6 +738,7 @@ export function simulateDay(s) {
   s.cash += report.rev - dayCogs * (WEEK - 1) - spoil * (WEEK - 1) - report.wages;
   Object.assign(s.ledger, { rev: s.ledger.rev + report.rev, cogs: s.ledger.cogs + report.cogs, wages: s.ledger.wages + report.wages, spoil: s.ledger.spoil + report.spoil });
   report.profit = report.rev - report.cogs - report.wages - report.spoil;
+  report.promo = endPromo(s);
   s.lastSold = sold; s.lastMissed = missed; s.lastBoost = boosts;
 
   staffEndOfDay(s, report);
