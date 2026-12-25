@@ -278,10 +278,11 @@ export class CityMap {
   }
   async spot(x, z) { const maps = await this.around(x, z); if (!maps) return { err: '地圖資料還沒載好，等一下再點一次' }; return { ...Geo.lotFromSpot(maps, this.P, this.cid, x, z), maps }; }
   // ---------- 人潮圖層：沿著看得到的街邊取樣，用跟開店同一套算法估人潮；一次算一小段，離畫面中心近的先出來 ----------
+  // 每次開關都重新掃一次：算到一半被關掉的話，再打開要接著算完
   setCrowd(on) {
     if (this.crowdOn === on) return; this.crowdOn = on; this.crowd ||= new Map();
     if (!this.crowdMesh) { const g = new THREE.CircleGeometry(1, 14); g.rotateX(-Math.PI / 2); this.crowdMesh = new THREE.InstancedMesh(g, new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.85, depthWrite: false }), CROWD_MAX); this.crowdMesh.count = 0; this.crowdMesh.frustumCulled = false; this.crowdMesh.renderOrder = 3; this.group.add(this.crowdMesh); }
-    this.crowdMesh.visible = on; if (on) this._crowdScan(); this.w.wake(false);
+    this.crowdMesh.visible = on; this._crowdAt = null; if (on) this._crowdScan(); this.w.wake(false);
   }
   _crowdScan() {
     if (!this.crowdOn || this.gone || this.isFar()) return; const t = this.w.controls.target; const at = this._crowdAt;
